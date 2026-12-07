@@ -1,0 +1,599 @@
+%% Simulaciones del monoplaza FSD
+% Copia en .m de Simulaciones.mlx (para leer el código en GitHub).
+% Carga el coche de Coche.m (misma carpeta) y lo pone a competir en las pruebas UMA-FSD.
+
+%% 0 · Cargar el coche
+coche = Coche();                     % mi monoplaza: Coche.m (en la misma carpeta)
+p    = coche.p;
+ctrl = coche.ctrl;
+
+% Los tres coches que compiten: la referencia de las prácticas y los míos
+modelos = {@pasoDinamico, coche.modelo4R, coche.modeloTV};
+nombres = {'Bici (P2)', '4 ruedas', '4 ruedas + TV'};
+colores = {[0.45 0.47 0.50], [0.48 0.36 0.90], [1.00 0.42 0.21]};
+nM = numel(modelos);
+
+%% 1 · E1 · Aceleración (P1)
+p.x_meta = 75;     % línea de cronometraje [m]
+p.x_box  = 100;    % final de la caja de frenada [m]
+dt1 = 0.005;  Tmax1 = 20;
+z0 = [0; 0; 0; 0; 0; 0];
+
+E1 = cell(1,nM);  tE1 = zeros(1,nM);
+fprintf('E1 · Aceleración (cruza %d m) · caja_cuenta = %d\n', p.x_meta, ctrl.caja_cuenta);
+for i = 1:nM
+    [E1{i}, tE1(i)] = simularE1(z0, p, ctrl, dt1, Tmax1, modelos{i}, coche);
+    fprintf('   %-14s  t = %.3f s   se detiene en X = %.1f m\n', nombres{i}, tE1(i), E1{i}.X(end));
+end
+
+fig = figure('Name','E1 · Aceleración', 'Color','w');  try, theme(fig,'light'); catch, end
+hold on;  grid on;
+for i = 1:nM
+    plot(E1{i}.X, E1{i}.vx, '-', 'Color', colores{i}, 'LineWidth', 2);
+end
+plot([p.x_meta p.x_meta], [0 40], 'k--');  plot([p.x_box p.x_box], [0 40], 'r--');
+text(p.x_meta, 38, ' meta', 'Color','k');  text(p.x_box, 38, ' fin de la caja', 'Color','r');
+xlabel('posición X [m]');  ylabel('velocidad [m/s]');  ylim([0 40]);
+legend(nombres, 'Location','northwest');
+title('E1 · Aceleración y frenada');
+
+%% 2 · E2 · Skidpad en 8 (P2 + P4)
+geom.R_in  = 15.25/2;                    % radio interior (conos azules) [m]
+geom.R_out = geom.R_in + 3;              % radio exterior (conos amarillos) [m]
+geom.R     = (geom.R_in + geom.R_out)/2; % línea central [m]
+dt2 = 0.002;
+
+pista = generarSkidpad(geom, 0.25);                  % camino del 8 (puntos cada 25 cm)
+ctrl.v_skid = coche.planificar(geom.R, ctrl, p);     % el coche decide su velocidad
+
+E2 = cell(1,nM);
+fprintf('E2 · Skidpad en 8 a %.1f m/s (k = %.2f)\n', ctrl.v_skid, ctrl.k_agres);
+for i = 1:nM
+    E2{i} = simularE2(p, ctrl, geom, pista, dt2, modelos{i}, coche);
+    if E2{i}.fueraCarril, aviso = '   (¡sale del carril!)'; else, aviso = ''; end
+    fprintf('   %-14s  dcha %.3f s · izda %.3f s · TIEMPO = %.3f s%s\n', nombres{i}, ...
+        E2{i}.tDcha, E2{i}.tIzda, E2{i}.tFinal, aviso);
+end
+
+fig = figure('Name','E2 · Skidpad en 8', 'Color','w', 'Position',[60 60 1300 430]);
+try, theme(fig,'light'); catch, end
+for i = 1:nM
+    ax = subplot(1, nM, i);
+    dibujarSkidpad(ax, geom, pista);
+    plot(ax, E2{i}.X, E2{i}.Y, '-', 'Color', colores{i}, 'LineWidth', 1.6);
+    f = E2{i}.fuera;
+    plot(ax, E2{i}.X(f), E2{i}.Y(f), '.', 'Color', [0.85 0.10 0.10], 'MarkerSize', 8);
+    title(ax, sprintf('%s · %.3f s', nombres{i}, E2{i}.tFinal));
+end
+
+%% 3 · E2 · Barrido de agresividad
+kVals = 0.85:0.05:1.15;                      % agresividades que se prueban
+T = nan(nM, numel(kVals));  F = false(nM, numel(kVals));
+for j = 1:numel(kVals)
+    ck = ctrl;  ck.k_agres = kVals(j);
+    ck.v_skid = coche.planificar(geom.R, ck, p);
+    for i = 1:nM
+        h = simularE2(p, ck, geom, pista, dt2, modelos{i}, coche);
+        T(i,j) = h.tFinal;  F(i,j) = h.fueraCarril;
+    end
+end
+
+% Tabla en la consola
+fprintf('\nBarrido del skidpad (X = se sale del carril)\n   k     v[m/s]');
+fprintf('  %15s', nombres{:});  fprintf('\n');
+for j = 1:numel(kVals)
+    fprintf('  %.2f   %5.2f ', kVals(j), sqrt(kVals(j)*min(p.mu_d,p.mu_t)*p.g*geom.R));
+    for i = 1:nM
+        if F(i,j), m = 'X'; else, m = ' '; end
+        fprintf('     %8.3f s %s', T(i,j), m);
+    end
+    fprintf('\n');
+end
+
+% Gráfica: punto relleno = dentro, aspa = fuera
+fig = figure('Name','E2 · Barrido de agresividad', 'Color','w');  try, theme(fig,'light'); catch, end
+hold on;  grid on;  hL = gobjects(1,nM);
+for i = 1:nM
+    hL(i) = plot(kVals, T(i,:), '-', 'Color', colores{i}, 'LineWidth', 1.8);
+    ok = ~F(i,:);
+    plot(kVals(ok),  T(i,ok),  'o', 'MarkerFaceColor', colores{i}, 'MarkerEdgeColor','w', 'MarkerSize', 8);
+    plot(kVals(~ok), T(i,~ok), 'x', 'Color', colores{i}, 'MarkerSize', 11, 'LineWidth', 2);
+end
+xlabel('agresividad k');  ylabel('tiempo del skidpad [s]');
+legend(hL, nombres, 'Location','northeast');
+title('Skidpad en 8 · ● dentro del carril   ✕ se sale');
+
+%% 4 · E2 · Animación
+% "cada" = cuántos pasos se saltan entre fotogramas (más alto = más rápido)
+animarSkidpad(geom, pista, E2, nombres, colores, 40);
+
+%% 5 · E3 · Autocross + Trackdrive (P4)
+ancho    = 3.0;      % ancho del carril [m]
+nVueltas = 10;       % Trackdrive: 10 vueltas (la 1.ª es el Autocross)
+pen      = 2;        % penalización supuesta por cada salida de pista [s]
+dt3      = 0.002;
+
+[centro, cono_izq, cono_der] = generarCircuito(ancho);    % lo que nos daría el profe
+fprintf('E3 · Circuito de %.0f m · %d vueltas (puede tardar un poco)\n', ...
+    sum(hypot(diff(centro([1:end 1],1)), diff(centro([1:end 1],2)))), nVueltas);
+
+E3 = cell(1,nM);
+for i = 1:nM
+    E3{i} = simularE3(p, ctrl, centro, ancho, nVueltas, dt3, modelos{i}, coche);
+    h = E3{i};
+    fprintf('   %-14s  Autocross %6.2f s · Trackdrive %7.2f s · salidas %d · error máx %.2f m\n', ...
+        nombres{i}, h.tAutocross + pen*(h.salidas > 0), h.tTrackdrive + pen*h.salidas, h.salidas, h.errMax);
+end
+
+% --- Figura 1: el circuito y la trayectoria del TV coloreada por velocidad ---
+fig = figure('Name','E3 · Autocross + Trackdrive', 'Color','w', 'Position',[60 60 1300 480]);
+try, theme(fig,'light'); catch, end
+ax = subplot(1,2,1);
+dibujarCircuito(ax, centro, cono_izq, cono_der);
+h = E3{3};
+scatter(ax, h.X, h.Y, 6, h.vx*3.6, 'filled');  cb = colorbar(ax);  ylabel(cb, 'velocidad [km/h]');
+plot(ax, centro(1,1), centro(1,2), 'ks', 'MarkerSize',10, 'MarkerFaceColor','k');
+title(ax, sprintf('%s · trayectoria coloreada por velocidad', nombres{3}));
+xlabel(ax,'X [m]');  ylabel(ax,'Y [m]');
+
+% --- Figura 2: perfil de velocidad planificado y lo que hace el coche en la 1.ª vuelta ---
+ax2 = subplot(1,2,2);  hold(ax2,'on');  grid(ax2,'on');
+sP = [0; cumsum(h.plan.ds(1:end-1))];
+plot(ax2, sP, h.plan.v*3.6, 'k--', 'LineWidth', 1.5);
+for i = 1:nM
+    h = E3{i};  v1 = h.t <= h.tAutocross;                       % solo la 1.ª vuelta
+    plot(ax2, sP(h.s(v1)), h.vx(v1)*3.6, '-', 'Color', colores{i}, 'LineWidth', 1.4);
+end
+xlabel(ax2, 'distancia desde la salida [m]');  ylabel(ax2, 'velocidad [km/h]');
+legend(ax2, ['planificada', nombres], 'Location','southoutside', 'Orientation','horizontal');
+title(ax2, 'Perfil de velocidad (planificación) y vuelta de Autocross');
+
+%% 5b · E3 · Animación de la carrera
+% vueltasAnim = cuántas vueltas se ven;  "cada" = fotogramas que se saltan (más alto = más rápido)
+animarE3(centro, cono_izq, cono_der, E3, nombres, colores, coche, 2, 2);
+
+%% 6 · E4 · ACC, seguimiento del líder (P3)
+esc.lead_X0 = 30;   % posición inicial del líder [m]
+esc.Tmax    = 22;   % duración [s]
+z0 = [0; 0; 0; 0; 0; 0];
+
+E4 = cell(1,nM);
+for i = 1:nM, E4{i} = simularE4(z0, p, esc, p.dt, modelos{i}, coche); end
+
+fprintf('E4 · ACC (seguimiento del líder)\n');
+for i = 1:nM
+    fprintf('   %-14s  separación mínima = %.2f m\n', nombres{i}, min(E4{i}.gap));
+end
+
+fig = figure('Name','E4 · ACC', 'Color','w');  try, theme(fig,'light'); catch, end
+subplot(2,1,1);  hold on;  grid on;
+plot(E4{3}.t, E4{3}.vl, 'k--', 'LineWidth', 1.5);
+for i = 1:nM, plot(E4{i}.t, E4{i}.vx, '-', 'Color', colores{i}, 'LineWidth', 1.6); end
+ylabel('velocidad [m/s]');  legend(['líder', nombres], 'Location','southeast');  title('E4 · ACC');
+subplot(2,1,2);  hold on;  grid on;
+plot(E4{3}.t, E4{3}.d_des, 'k--', 'LineWidth', 1.5);
+for i = 1:nM, plot(E4{i}.t, E4{i}.gap, '-', 'Color', colores{i}, 'LineWidth', 1.6); end
+xlabel('t [s]');  ylabel('separación [m]');  legend(['deseada', nombres], 'Location','southeast');
+
+%% Funciones de las pruebas
+
+function z_next = pasoDinamico(z, u, p, dt)
+% PASODINAMICO  Bicicleta dinámica de la P2 (referencia: no modificar).
+    Fx = u(1);  delta = u(2);
+    X = z(1); Y = z(2); psi = z(3);
+    vx = z(4); vy = z(5); r = z(6);
+    L = p.ld + p.lt;
+    vx_c = max(vx, 1.0);                          % evita dividir por 0
+
+    % Ángulos de deriva y fuerzas laterales (neumático lineal)
+    alpha_d = delta - (vy + p.ld*r)/vx_c;
+    alpha_t =       - (vy - p.lt*r)/vx_c;
+    Fyd = p.Cad*alpha_d;
+    Fyt = p.Cat*alpha_t;
+
+    % Límites de adherencia por eje
+    Fzd = p.m*p.g*p.lt/L;
+    Fzt = p.m*p.g*p.ld/L;
+    Fyd = max(min(Fyd, p.mu_d*Fzd), -p.mu_d*Fzd);
+    Fyt = max(min(Fyt, p.mu_t*Fzt), -p.mu_t*Fzt);
+    Fx_max = p.mu_d*Fzd + p.mu_t*Fzt;
+    Fx = max(min(Fx, Fx_max), -Fx_max);
+
+    % Resistencias (P1)
+    Ra = 0.5*p.rho*p.Cd*p.Af*vx^2;
+    Rr = p.fr*p.m*p.g*cos(p.theta);
+    Rg = p.m*p.g*sin(p.theta);
+
+    % Ecuaciones del movimiento
+    ax = (Fx - Ra - sign(vx)*Rr - Rg)/p.m + vy*r;
+    ay = (Fyd + Fyt)/p.m - vx*r;
+    dr = (p.ld*Fyd - p.lt*Fyt)/p.Iz;
+
+    % Integración (Euler)
+    vx_next  = max(vx + ax*dt, 0);
+    vy_next  = vy + ay*dt;
+    r_next   = r + dr*dt;
+    X_next   = X + (vx*cos(psi) - vy*sin(psi))*dt;
+    Y_next   = Y + (vx*sin(psi) + vy*cos(psi))*dt;
+    psi_next = psi + r*dt;
+    z_next = [X_next; Y_next; psi_next; vx_next; vy_next; r_next];
+end
+
+function [hist, t_evento] = simularE1(z0, p, ctrl, dt, Tmax, modelo, coche)
+% SIMULARE1  Aceleración 75 m + frenada en la caja (P1).
+%   ctrl.caja_cuenta = true:  frena en el último momento para parar dentro de la caja
+%   ctrl.caja_cuenta = false: frena al cruzar la meta (solo cuenta el tiempo)
+    N = round(Tmax/dt);  z = z0;
+    hist.t = zeros(1,N); hist.X = zeros(1,N); hist.vx = zeros(1,N);
+    hist.Fx = zeros(1,N); hist.vr = zeros(1,N);
+    e_int = 0;  cruzada = false;  t_evento = NaN;  k_fin = N;
+    a_fren   = ((p.mu_d + p.mu_t)/2)*p.g;   % lo máximo que el agarre deja frenar [m/s^2]
+    frenando = false;                        % todavía no hemos empezado a frenar
+
+    for k = 1:N
+        t = (k-1)*dt;
+        % ¿Cuándo frenar? Depende del interruptor
+        if ctrl.caja_cuenta
+            d_fren = z(4)^2/(2*a_fren);                          % metros que necesito para parar
+            if ~frenando && z(1) >= p.x_box - ctrl.margen - d_fren
+                frenando = true;                                 % ya no cabe: frena
+            end
+        else
+            if z(1) >= p.x_meta, frenando = true; end            % da igual la caja: frena en la meta
+        end
+        if frenando, v_ref = 0; else, v_ref = ctrl.v_cru; end
+
+        [Fx, e_int] = coche.controlPI(v_ref, 0, z(4), e_int, dt, ctrl, p);
+        z = modelo(z, [Fx; 0], p, dt);                           % recta: delta = 0
+        hist.t(k) = t; hist.X(k) = z(1); hist.vx(k) = z(4); hist.Fx(k) = Fx; hist.vr(k) = v_ref;
+        if ~cruzada && z(1) >= p.x_meta, cruzada = true; t_evento = t; end
+        if cruzada && z(4) <= 0.05, k_fin = k; break; end
+    end
+    f = 1:k_fin;
+    hist.t = hist.t(f); hist.X = hist.X(f); hist.vx = hist.vx(f);
+    hist.Fx = hist.Fx(f); hist.vr = hist.vr(f);
+end
+
+function pista = generarSkidpad(geom, ds)
+% GENERARSKIDPAD  Camino del skidpad en 8 (reglamento FS): entrada recta,
+%   2 vueltas al círculo derecho (horario), 2 al izquierdo (antihorario) y salida.
+%     entradas: geom.R = radio de la línea central [m], ds = separación entre puntos [m]
+%     salida:   pista.xy    = puntos del camino [x y] (N x 2)
+%               pista.parte = tramo de cada punto: 1 entrada, 2 dcho, 3 izdo, 4 salida
+    R = geom.R;
+
+    % 1) Entrada: recta de (0,-15) a (0,0)
+    y  = (-15:ds:0)';
+    t1 = [zeros(size(y)), y];
+
+    % 2) Círculo derecho, centro (+R,0). Empieza en el cruce (theta = pi) y baja: horario
+    th = (pi : -ds/R : pi - 4*pi)';
+    t2 = [R + R*cos(th), R*sin(th)];
+
+    % 3) Círculo izquierdo, centro (-R,0). Empieza en el cruce (theta = 0) y sube: antihorario
+    th = (0 : ds/R : 4*pi)';
+    t3 = [-R + R*cos(th), R*sin(th)];
+
+    % 4) Salida: recta de (0,0) a (0,15)
+    y  = (0:ds:15)';
+    t4 = [zeros(size(y)), y];
+
+    % Todo seguido (quitando el primer punto de cada tramo, que repite el cruce)
+    pista.xy    = [t1; t2(2:end,:); t3(2:end,:); t4(2:end,:)];
+    pista.parte = [ones(size(t1,1),1); 2*ones(size(t2,1)-1,1); 3*ones(size(t3,1)-1,1); 4*ones(size(t4,1)-1,1)];
+end
+
+function hist = simularE2(p, ctrl, geom, pista, dt, modelo, coche)
+% SIMULARE2  Skidpad en 8 según el reglamento FS: entrada, 2 vueltas a la derecha,
+%   2 a la izquierda y salida. Se cronometran la 2.ª y la 4.ª; el tiempo final es su media.
+%     entradas: p, ctrl (ctrl.v_skid ya planificada), geom, pista (de generarSkidpad),
+%               dt = paso [s], modelo = el coche (bici, 4R o TV), coche = módulos (Coche.m)
+%     salida:   hist con la trayectoria, los tiempos y si se ha salido del carril
+    xy = pista.xy;  N = size(xy,1);
+    v  = ctrl.v_skid;                                % velocidad que ha decidido el coche
+    z  = [xy(1,1); xy(1,2); pi/2; v; 0; 0];          % sale lanzado desde abajo, mirando hacia arriba
+    mem.idx = 1;  e_int = 0;  t = 0;
+
+    % Líneas de cronometraje: inicio de cada vuelta y salida
+    i2 = find(pista.parte == 2, 1);  i3 = find(pista.parte == 3, 1);  i4 = find(pista.parte == 4, 1);
+    marcas = [i2, round((i2+i3)/2), i3, round((i3+i4)/2), i4];
+    tMarca = nan(1,5);
+
+    Nmax = round(60/dt);                             % como mucho 60 s
+    hist.t = nan(1,Nmax);  hist.X = nan(1,Nmax);  hist.Y = nan(1,Nmax);  hist.psi = nan(1,Nmax);
+    hist.delta = nan(1,Nmax);  hist.fuera = false(1,Nmax);
+
+    for k = 1:Nmax
+        % 1-3) Piloto + coche
+        [delta, mem] = coche.lateral(coche.estado(z), xy, p, mem);           % volante
+        [Fx, e_int]  = coche.controlPI(v, 0, z(4), e_int, dt, ctrl, p);      % empuje
+        z = modelo(z, [Fx; delta], p, dt);
+        t = t + dt;
+        i = mem.idx;
+
+        % 4) Cronómetro: apunta el tiempo al pasar por cada línea
+        for m = 1:5
+            if isnan(tMarca(m)) && i >= marcas(m), tMarca(m) = t; end
+        end
+
+        % 5) ¿Fuera del carril? Distancia al centro del círculo en el que está
+        switch pista.parte(i)
+            case 2,    rad = hypot(z(1) - geom.R, z(2));  fuera = rad < geom.R_in || rad > geom.R_out;
+            case 3,    rad = hypot(z(1) + geom.R, z(2));  fuera = rad < geom.R_in || rad > geom.R_out;
+            otherwise, fuera = abs(z(1)) > (geom.R_out - geom.R_in)/2;   % en las rectas
+        end
+
+        hist.t(k) = t;  hist.X(k) = z(1);  hist.Y(k) = z(2);  hist.psi(k) = z(3);
+        hist.delta(k) = delta;  hist.fuera(k) = fuera;
+        if i >= N - 1, break; end                    % ha llegado al final de la salida
+    end
+
+    % Recorta lo que no se ha usado y calcula los tiempos
+    f = 1:k;
+    hist.t = hist.t(f);  hist.X = hist.X(f);  hist.Y = hist.Y(f);  hist.psi = hist.psi(f);
+    hist.delta = hist.delta(f);  hist.fuera = hist.fuera(f);
+    hist.tDcha  = tMarca(3) - tMarca(2);             % vuelta 2 (derecha)
+    hist.tIzda  = tMarca(5) - tMarca(4);             % vuelta 4 (izquierda)
+    hist.tFinal = (hist.tDcha + hist.tIzda)/2;       % como el reglamento
+    hist.fueraCarril = any(hist.fuera);
+end
+
+function dibujarSkidpad(ax, geom, pista)
+% DIBUJARSKIDPAD  Carriles, conos (azules dentro, amarillos fuera) y camino del 8.
+    hold(ax, 'on');  axis(ax, 'equal');  grid(ax, 'on');  box(ax, 'off');
+    set(ax, 'Color','w', 'FontSize', 9);
+    th = linspace(0, 2*pi, 200);
+    for c = [-1 1]                                       % círculo izquierdo y derecho
+        cx = c*geom.R;
+        patch(ax, [cx + geom.R_out*cos(th), cx + geom.R_in*cos(fliplr(th))], ...
+                  [geom.R_out*sin(th),      geom.R_in*sin(fliplr(th))], ...
+                  [0.93 0.93 0.93], 'EdgeColor','none');                   % asfalto del carril
+        a16 = linspace(0, 2*pi, 17);  a16(end) = [];
+        a13 = linspace(0, 2*pi, 14);  a13(end) = [];
+        plot(ax, cx + geom.R_in*cos(a16),  geom.R_in*sin(a16),  'o', 'MarkerSize', 4, ...
+            'MarkerFaceColor', [0.12 0.38 0.85], 'MarkerEdgeColor','none');   % 16 azules
+        plot(ax, cx + geom.R_out*cos(a13), geom.R_out*sin(a13), 'o', 'MarkerSize', 4, ...
+            'MarkerFaceColor', [0.98 0.78 0.10], 'MarkerEdgeColor','none');   % 13 amarillos
+    end
+    plot(ax, pista.xy(:,1), pista.xy(:,2), ':', 'Color', [0.35 0.35 0.35]);   % camino ideal
+    xlim(ax, [-2*geom.R-3, 2*geom.R+3]);  ylim(ax, [-16, 16]);
+    xlabel(ax, 'X [m]');  ylabel(ax, 'Y [m]');
+end
+
+function animarSkidpad(geom, pista, E2, nombres, colores, cada)
+% ANIMARSKIDPAD  Repite el skidpad con los coches a la vez. Borde rojo = fuera del carril.
+    fig = figure('Name','E2 · Animación del skidpad', 'Color','w', 'Position',[80 80 1000 560]);
+    try, theme(fig,'light'); catch, end
+    ax = axes('Parent', fig);  dibujarSkidpad(ax, geom, pista);
+    nC = numel(E2);  forma = [1.4 0; -0.9 0.7; -0.9 -0.7];     % flecha del coche (exagerada) [m]
+    for c = 1:nC
+        hT(c) = plot(ax, NaN, NaN, '-', 'Color', colores{c}, 'LineWidth', 1.4);
+        hC(c) = patch(ax, 'XData', NaN, 'YData', NaN, 'FaceColor', colores{c}, 'EdgeColor', 'k');
+    end
+    legend(ax, hC, nombres, 'Location','southoutside', 'Orientation','horizontal');
+    nMax = max(cellfun(@(h) numel(h.t), E2));
+    for k = 1:cada:nMax
+        for c = 1:nC
+            h = E2{c};  kk = min(k, numel(h.t));
+            ini = max(1, kk - 1500);                              % estela de los últimos 3 s
+            set(hT(c), 'XData', h.X(ini:kk), 'YData', h.Y(ini:kk));
+            R = [cos(h.psi(kk)) -sin(h.psi(kk)); sin(h.psi(kk)) cos(h.psi(kk))];
+            q = (R*forma')';
+            borde = 'k';  if h.fuera(kk), borde = 'r'; end
+            set(hC(c), 'XData', h.X(kk) + q(:,1), 'YData', h.Y(kk) + q(:,2), 'EdgeColor', borde, ...
+                'LineWidth', 1 + 1.5*h.fuera(kk));
+        end
+        title(ax, sprintf('t = %.1f s', E2{1}.t(min(k, numel(E2{1}.t)))));
+        drawnow;
+    end
+end
+
+function [centro, cono_izq, cono_der] = generarCircuito(ancho)
+% GENERARCIRCUITO  Circuito de autocross "raro" (mismas salidas que generarPista de la P4).
+%   Recta larga de ~100 m que acaba en una horquilla cerrada (frenada fuerte),
+%   eses, una curva rápida por arriba, una chicane a la izquierda y vuelta a la
+%   recta. Unos 400 m. La forma sale de unos puntos de control
+%   unidos con una curva suave (spline) que se cierra sobre sí misma.
+%     entrada: ancho = ancho del carril [m]
+%     salidas: centro = línea central [x y] (la TRAYECTORIA que se le da al coche)
+%              cono_izq, cono_der = conos azules (izq.) y amarillos (dcha.)
+    Pc = [  0   0;  40   0;  80   0;  96   6;  98  20;  86  28;  70  24;  56  30;
+           52  44;  38  52;  18  50;   8  42;  -6  46; -24  50; -40  42; -44  26;
+          -32  18; -30   6; -40  -6; -34 -20; -18 -20;  -8  -8];
+
+    % Spline cerrada: se repiten los puntos 3 veces y se usa la vuelta del medio
+    Q = [Pc; Pc; Pc];  n = size(Pc,1);
+    d = [0; cumsum(hypot(diff(Q(:,1)), diff(Q(:,2))))];          % distancia a lo largo
+    s = linspace(d(n+1), d(2*n+1), 801)';  s(end) = [];          % una vuelta, 800 puntos
+    centro = [spline(d, Q(:,1), s), spline(d, Q(:,2), s)];
+
+    % Conos a cada lado (perpendicular a la trayectoria)
+    dx = gradient(centro(:,1));  dy = gradient(centro(:,2));  Ln = hypot(dx, dy);
+    nx = -dy./Ln;  ny = dx./Ln;
+    cono_izq = [centro(:,1) + ancho/2*nx, centro(:,2) + ancho/2*ny];
+    cono_der = [centro(:,1) - ancho/2*nx, centro(:,2) - ancho/2*ny];
+end
+
+function dibujarCircuito(ax, centro, cono_izq, cono_der)
+% DIBUJARCIRCUITO  Asfalto, conos (azules izq., amarillos dcha.), línea central y salida.
+    hold(ax, 'on');  axis(ax, 'equal');  box(ax, 'off');
+    set(ax, 'Color','w', 'FontSize', 9, 'XColor',[0.55 0.58 0.62], 'YColor',[0.55 0.58 0.62]);
+    N = size(centro,1);  i2 = [2:N 1];
+    V = [cono_izq; cono_der];  F = [(1:N)', i2', N+i2', N+(1:N)'];
+    patch(ax, 'Vertices', V, 'Faces', F, 'FaceColor', [0.86 0.87 0.89], 'EdgeColor', 'none');   % asfalto
+    plot(ax, centro([1:N 1],1), centro([1:N 1],2), ':', 'Color', [1 1 1], 'LineWidth', 1.2);   % línea central
+    plot(ax, cono_izq(1:4:end,1), cono_izq(1:4:end,2), 'o', 'MarkerSize', 3.5, ...
+        'MarkerFaceColor', [0.12 0.38 0.85], 'MarkerEdgeColor', 'none');
+    plot(ax, cono_der(1:4:end,1), cono_der(1:4:end,2), 'o', 'MarkerSize', 3.5, ...
+        'MarkerFaceColor', [0.98 0.78 0.10], 'MarkerEdgeColor', 'none');
+    plot(ax, [cono_izq(1,1) cono_der(1,1)], [cono_izq(1,2) cono_der(1,2)], 'k-', 'LineWidth', 3);  % salida/meta
+    pad = 6;
+    xlim(ax, [min(V(:,1))-pad, max(V(:,1))+pad]);  ylim(ax, [min(V(:,2))-pad, max(V(:,2))+pad]);
+end
+
+function hist = simularE3(p, ctrl, centro, ancho, nVueltas, dt, modelo, coche)
+% SIMULARE3  Autocross + Trackdrive (P4): el coche sale parado y da nVueltas al circuito.
+%   La 1.ª vuelta es el Autocross; las nVueltas juntas son el Trackdrive.
+%   El coche solo recibe la línea central (trayectoria) y su propio estado.
+%     salida: hist con la trayectoria, tiempo de cada vuelta, salidas de pista y errores
+    plan = coche.perfil(centro, ctrl, p);            % PLANIFICACIÓN: velocidad en cada punto
+    N = size(centro,1);
+    dir0 = atan2(centro(2,2)-centro(1,2), centro(2,1)-centro(1,1));
+    z = [centro(1,1); centro(1,2); dir0; 0; 0; 0];   % parado en la línea de salida
+    mem.idx = 1;  mem.vueltas = 0;  e_int = 0;  t = 0;
+
+    nRec = 25;  Nmax = round(nVueltas*sum(plan.ds)/3/dt);     % límite: ir a 3 m/s de media
+    nR = floor(Nmax/nRec) + 1;
+    hist.t = nan(1,nR); hist.X = nan(1,nR); hist.Y = nan(1,nR); hist.psi = nan(1,nR);
+    hist.vx = nan(1,nR); hist.vref = nan(1,nR); hist.ect = nan(1,nR); hist.s = nan(1,nR);
+    hist.r = nan(1,nR); hist.delta = nan(1,nR); hist.vuelta = nan(1,nR); hist.nSal = nan(1,nR);
+    hist.tVuelta = nan(1,nVueltas);  hist.salidas = 0;  hist.errMax = 0;
+    fuera = false;  vAnt = 0;  tAnt = 0;  r = 0;
+
+    for k = 1:Nmax
+        est = coche.estado(z);
+        % 1) Volante: Pure Pursuit sobre la línea central
+        [delta, mem] = coche.lateral(est, centro, p, mem);
+        i = mem.idx;  j = mod(i, N) + 1;
+        % 2) Pedales: velocidad del perfil + feedforward con la aceleración del perfil
+        v_ref = plan.v(i);
+        a_ref = (plan.v(j)^2 - v_ref^2)/(2*plan.ds(i));
+        [Fx, e_int] = coche.controlPI(v_ref, a_ref, z(4), e_int, dt, ctrl, p);
+        % 3) El coche se mueve (aquí dentro va el TV si es el modelo con TV)
+        z = modelo(z, [Fx; delta], p, dt);
+        t = t + dt;
+
+        % Juez: error lateral respecto a la línea central (con signo, + = izquierda)
+        tang = atan2(centro(j,2)-centro(i,2), centro(j,1)-centro(i,1));
+        ect  = -sin(tang)*(z(1)-centro(i,1)) + cos(tang)*(z(2)-centro(i,2));
+        ahoraFuera = abs(ect) > ancho/2;
+        if ahoraFuera && ~fuera, hist.salidas = hist.salidas + 1; end
+        fuera = ahoraFuera;  hist.errMax = max(hist.errMax, abs(ect));
+
+        % Cronómetro: cada vez que el coche pasa por la línea de meta
+        if mem.vueltas > vAnt
+            vAnt = mem.vueltas;  hist.tVuelta(vAnt) = t - tAnt;  tAnt = t;
+        end
+        if mod(k-1, nRec) == 0
+            r = r + 1;
+            hist.t(r) = t;  hist.X(r) = z(1);  hist.Y(r) = z(2);  hist.psi(r) = z(3);
+            hist.vx(r) = z(4);  hist.vref(r) = v_ref;  hist.ect(r) = ect;  hist.s(r) = i;
+            hist.r(r) = z(6);  hist.delta(r) = delta;  hist.vuelta(r) = mem.vueltas + 1;  hist.nSal(r) = hist.salidas;
+        end
+        if mem.vueltas >= nVueltas || any(~isfinite(z)), break; end
+    end
+    f = 1:r;
+    for c = {'t','X','Y','psi','vx','vref','ect','s','r','delta','vuelta','nSal'}, hist.(c{1}) = hist.(c{1})(f); end
+    hist.plan       = plan;
+    hist.tAutocross = hist.tVuelta(1);
+    hist.tTrackdrive = sum(hist.tVuelta);
+end
+
+function animarE3(centro, cono_izq, cono_der, E3, nombres, colores, coche, vueltasAnim, cada)
+% ANIMARE3  Repite la carrera del E3 con los coches como flechas.
+%   Izquierda: el circuito. Arriba a la derecha: velocidad planificada y la de cada coche.
+%   Abajo a la derecha: el "salpicadero" de cada coche. Borde rojo = fuera de la pista.
+%     vueltasAnim = cuántas vueltas se animan;  cada = fotogramas que se saltan (más = más rápido)
+    p = coche.p;  nC = numel(E3);
+    tinta = [0.13 0.15 0.19];  gris = [0.45 0.48 0.53];
+    fig = figure('Name','E3 · Carrera', 'Color','w', 'Position',[40 40 1360 700]);
+    try, theme(fig,'light'); catch, end
+
+    % ----- Circuito -----
+    axP = axes('Parent', fig, 'Position', [0.03 0.07 0.58 0.86]);
+    dibujarCircuito(axP, centro, cono_izq, cono_der);
+    forma = [2.4 0; -1.5 1.1; -0.8 0; -1.5 -1.1];              % flecha del coche (exagerada) [m]
+    for c = 1:nC
+        hT(c) = plot(axP, NaN, NaN, '-', 'Color', colores{c}, 'LineWidth', 2);
+        hC(c) = patch(axP, 'XData', NaN, 'YData', NaN, 'FaceColor', colores{c}, 'EdgeColor', tinta, 'LineWidth', 1);
+    end
+    legend(axP, hC, nombres, 'Location','southoutside', 'Orientation','horizontal', 'Box','off', 'FontSize', 10);
+    hTit = title(axP, '', 'FontSize', 13, 'Color', tinta);
+
+    % ----- Velocidad a lo largo de la vuelta -----
+    plan = E3{1}.plan;  sP = [0; cumsum(plan.ds(1:end-1))];
+    axV = axes('Parent', fig, 'Position', [0.67 0.58 0.31 0.34]);  hold(axV,'on');  grid(axV,'on');
+    plot(axV, sP, plan.v*3.6, '--', 'Color', [0.2 0.2 0.2], 'LineWidth', 1.2);
+    for c = 1:nC
+        hV(c) = plot(axV, NaN, NaN, 'o', 'MarkerSize', 9, 'MarkerFaceColor', colores{c}, 'MarkerEdgeColor', 'w');
+    end
+    xlim(axV, [0 sP(end)]);  ylim(axV, [0 max(plan.v)*3.6*1.1]);
+    xlabel(axV, 'distancia en la vuelta [m]');  ylabel(axV, 'km/h');
+    title(axV, 'Velocidad: planificada (- -) y real (●)', 'Color', tinta);
+
+    % ----- Salpicadero -----
+    axD = axes('Parent', fig, 'Position', [0.67 0.06 0.31 0.42]);  axis(axD, 'off');  hold(axD, 'on');
+    xlim(axD, [0 1]);  ylim(axD, [0 1]);
+    for c = 1:nC
+        y0 = 1 - (c-0.5)/nC;
+        rectangle('Parent', axD, 'Position', [0 y0-0.04 0.035 0.08], 'FaceColor', colores{c}, 'EdgeColor', 'none');
+        text(axD, 0.06, y0+0.06, nombres{c}, 'FontWeight','bold', 'FontSize', 11, 'Color', tinta);
+        hD(c) = text(axD, 0.06, y0-0.04, '', 'FontSize', 10, 'Color', gris, 'FontName', 'Courier');
+    end
+
+    % ----- Bucle -----
+    tFin = min(cellfun(@(h) sumaVueltas(h.tVuelta, vueltasAnim), E3));
+    nMax = max(cellfun(@(h) find(h.t <= tFin, 1, 'last'), E3));
+    for k = 1:cada:nMax
+        for c = 1:nC
+            h = E3{c};  kk = min(k, numel(h.t));
+            ini = max(1, kk - 80);                                   % estela de 4 s
+            set(hT(c), 'XData', h.X(ini:kk), 'YData', h.Y(ini:kk));
+            R = [cos(h.psi(kk)) -sin(h.psi(kk)); sin(h.psi(kk)) cos(h.psi(kk))];
+            q = (R*forma')';
+            fuera = abs(h.ect(kk)) > 1.5;
+            if fuera, borde = [0.86 0.12 0.15]; else, borde = tinta; end
+            set(hC(c), 'XData', h.X(kk) + q(:,1), 'YData', h.Y(kk) + q(:,2), 'EdgeColor', borde, ...
+                'LineWidth', 1 + 2*fuera);
+            set(hV(c), 'XData', sP(h.s(kk)), 'YData', h.vx(kk)*3.6);
+            txt = sprintf('%5.1f km/h  vuelta %d  salidas %d', h.vx(kk)*3.6, h.vuelta(kk), h.nSal(kk));
+            if c == nC                                               % el coche con TV: volante y Mz
+                zk = [h.X(kk); h.Y(kk); h.psi(kk); h.vx(kk); 0; h.r(kk)];
+                Mz = coche.controlTV(zk, [0; h.delta(kk)], p);
+                if Mz > 5, lado = '-> empuja más la DCHA'; elseif Mz < -5, lado = '-> empuja más la IZDA'; else, lado = ''; end
+                txt = sprintf('%s\nvolante %+5.1f°   Mz %+4.0f N·m %s', txt, h.delta(kk)*180/pi, Mz, lado);
+            end
+            set(hD(c), 'String', txt);
+        end
+        set(hTit, 'String', sprintf('t = %5.1f s', E3{1}.t(min(k, numel(E3{1}.t)))));
+        drawnow;
+    end
+end
+
+function t = sumaVueltas(tV, n)
+% Tiempo hasta acabar la vuelta n (o hasta donde haya llegado el coche)
+    tV = tV(1:min(n, numel(tV)));  t = sum(tV(~isnan(tV)));
+end
+
+function hist = simularE4(z0, p, esc, dt, modelo, coche)
+% SIMULARE4  Seguimiento de un líder con ACC (P3), con el modelo que elijamos.
+    N = round(esc.Tmax/dt);  z = z0;
+    Xl = esc.lead_X0;
+    mem.Fx_prev = 0;
+    hist.t = zeros(1,N); hist.vx = zeros(1,N); hist.vl = zeros(1,N);
+    hist.Xe = zeros(1,N); hist.Xl = zeros(1,N); hist.gap = zeros(1,N);
+    hist.d_des = zeros(1,N); hist.Fx = zeros(1,N);
+    for k = 1:N
+        t = (k-1)*dt;
+        Vl = liderVel(t);  Xl = Xl + Vl*dt;
+        est.X = z(1);  est.vx = z(4);
+        ref.v_set = p.v_set;  ref.lead_X = Xl;  ref.lead_vx = Vl;
+        [Fx, mem] = coche.controlACC(est, ref, p, mem);
+        z = modelo(z, [Fx; 0], p, dt);                  % recta: delta = 0
+        hist.t(k) = t; hist.vx(k) = z(4); hist.vl(k) = Vl;
+        hist.Xe(k) = z(1); hist.Xl(k) = Xl; hist.gap(k) = Xl - z(1);
+        hist.d_des(k) = p.d0 + p.h*z(4); hist.Fx(k) = Fx;
+    end
+end
+
+function Vl = liderVel(t)
+% LIDERVEL  Perfil de velocidad del líder (P3): acelera, crucero, frena.
+    v_cru = 18;
+    if t < 8
+        Vl = min(v_cru, 2.5*t);
+    elseif t < 14
+        Vl = v_cru;
+    else
+        Vl = max(8, v_cru - 3*(t-14));
+    end
+end
