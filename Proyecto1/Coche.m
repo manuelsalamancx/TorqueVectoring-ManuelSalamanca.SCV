@@ -55,6 +55,17 @@ function coche = Coche()
     p.delta_max = 0.5;  % giro máximo del volante [rad]
     p.ventana = 40;     % puntos por delante en los que se busca dónde está el coche
 
+    % --- P5 · Sensores, estimador (EKF) y frenada de emergencia (TTC) ---
+    p.gps_sigma  = 0.5;    % ruido de posición del GPS [m]
+    p.acc_sigma  = 0.2;    % ruido del acelerómetro [m/s^2]
+    p.gyro_sigma = 0.01;   % ruido del giróscopo [rad/s]
+    p.gps_cada   = 25;     % el GPS llega 1 de cada 25 pasos (20 Hz)
+    p.gps_corte  = [];     % [t_ini t_fin] de un apagón de GPS (túnel); [] = sin corte
+    p.gyro_bias  = 0;      % sesgo del giróscopo [rad/s]
+    p.Q = diag([0.02, 0.02, 0.005, 0.10].^2);   % EKF: ruido del proceso
+    p.R = diag([p.gps_sigma, p.gps_sigma].^2);  % EKF: ruido de medida (GPS)
+    p.ttc_umbral = 2.0;    % frenada de emergencia si el tiempo hasta el choque < 2 s
+
     % --- Modelo de 4 ruedas ---
     p.distruedas   = 1.2;                % ancho de vía [m]
     p.h_cg         = 0.3;                % altura del CG [m]
@@ -64,6 +75,7 @@ function coche = Coche()
     % --- Controlador de vectorización (TV) ---
     p.Kr     = 50000;  % ganancia proporcional [N·m/(rad/s)]
     p.Mz_max = 600;    % momento máximo que se puede pedir [N·m]
+    p.tau_tv = 0.05;   % filtro del TV: constante de tiempo [s] (suaviza el ruido de los sensores)
 
     % =====================================================================
     % 2 · CONTROLADORES (ajustes)
@@ -90,12 +102,16 @@ function coche = Coche()
     % Módulos sueltos
     coche.paso        = @pasoDinamico4R;
     coche.controlTV   = @controlTV;
+    coche.filtroTV    = @filtroTV;
     coche.controlPI   = @controlPI;
     coche.controlACC  = @controlACC;
     coche.planificar  = @planificarVelocidad;
     coche.perfil      = @perfilVelocidad;
     coche.lateral     = @controlLateral;
+    coche.estimador   = @estimadorEstado;
+    coche.emergencia  = @frenadoEmergencia;
     coche.estado      = @zAest;
+    coche.vector      = @estAz;
 end
 
 
@@ -237,6 +253,20 @@ function Mz = controlTV(z, u, p)
 
     % ===== 5) Límite 2: no pedir más momento del tope =====
     Mz = max(min(Mz, p.Mz_max), -p.Mz_max);
+end
+
+
+function [Mz, mem] = filtroTV(Mz_pedido, mem, p, dt)
+% FILTROTV  Filtro paso bajo de primer orden para el momento del TV.
+%   Con sensores reales, el giro (giróscopo) y el volante (Pure Pursuit sobre el
+%   estado estimado) llegan con ruido, y Kr lo amplifica: los motores cambiarían
+%   el par cientos de N·m cada 2 ms. El filtro deja pasar los cambios lentos (las
+%   curvas) y quita los rápidos (el ruido):
+%       Mz <- Mz + (dt/tau)*(Mz_pedido - Mz)
+%     mem.Mz = último momento filtrado (empieza en 0)
+    if ~isfield(mem, 'Mz'), mem.Mz = 0; end
+    mem.Mz = mem.Mz + (dt/p.tau_tv)*(Mz_pedido - mem.Mz);
+    Mz = mem.Mz;
 end
 
 
@@ -401,10 +431,78 @@ end
 
 
 % =========================================================================
+% ESTIMACIÓN DE ESTADO Y FRENADA DE EMERGENCIA (P5)
+% =========================================================================
+function [est, mem] = estimadorEstado(med, u, p, mem, dt)
+% ESTIMADORESTADO  Filtro de Kalman extendido (EKF) que junta GPS + IMU (P5).
+%   xh = [X; Y; psi; vx] estado estimado;  mem guarda xh y su covarianza P.
+
+    % 1) Estimación anterior
+    xh = mem.xh;  P = mem.P;
+    X = xh(1);  Y = xh(2);  psi = xh(3);  vx = xh(4);
+
+    % 2) Predicción con la IMU
+    r_med  = med.gyro;                 % velocidad de giro medida
+    ax_med = med.acc;                  % aceleración longitudinal medida
+    xh_pred = [X + vx*cos(psi)*dt;
+               Y + vx*sin(psi)*dt;
+               psi + r_med*dt;
+               vx + ax_med*dt];
+
+    % 2.1) Jacobiano F y propagación de la covarianza
+    F = [1, 0, -vx*sin(psi)*dt, cos(psi)*dt;
+         0, 1,  vx*cos(psi)*dt, sin(psi)*dt;
+         0, 0,  1,              0;
+         0, 0,  0,              1];
+    P_pred = F*P*F.' + p.Q;
+
+    % 3) Corrección con el GPS (cuando llega)
+    if med.hay_gps
+        zm = [med.gps_X; med.gps_Y];                % medida de posición
+        H  = [1 0 0 0; 0 1 0 0];                    % el GPS solo ve X e Y
+        y  = zm - H*xh_pred;                        % innovación
+        S  = H*P_pred*H.' + p.R;                    % covarianza de la innovación
+        K  = P_pred*H.'/S;                          % ganancia de Kalman
+        xh = xh_pred + K*y;                         % estado corregido
+        P  = (eye(4) - K*H)*P_pred;                 % covarianza corregida
+    else
+        xh = xh_pred;  P = P_pred;                  % sin GPS: solo predicción
+    end
+    mem.xh = xh;  mem.P = P;
+
+    % Formato que esperan los controladores
+    est.X = xh(1);  est.Y = xh(2);  est.psi = xh(3);  est.vx = xh(4);
+    est.vy = 0;                                     % no se estima
+    est.r  = med.gyro;                              % el giro es el del giróscopo (con ruido)
+end
+
+function [stop, mem] = frenadoEmergencia(est, obst, p, mem)
+% FRENADOEMERGENCIA  Frenada autónoma de emergencia por TTC (time to collision), P5.
+    dx = obst.X - est.X;  dy = obst.Y - est.Y;
+    rango = hypot(dx, dy);                                  % distancia al obstáculo
+    delante = (cos(est.psi)*dx + sin(est.psi)*dy) > 0;      % ¿está en el sentido de la marcha?
+    v_cierre = est.vx;
+    if delante && v_cierre > 0.1
+        ttc = rango/v_cierre;                               % tiempo hasta el choque [s]
+    else
+        ttc = inf;
+    end
+    disparo = delante && (ttc < p.ttc_umbral);              % ¿me lo voy a comer?
+    mem.latched = mem.latched || disparo;                   % una vez activada, se queda activada
+    stop = mem.latched;
+end
+
+
+% =========================================================================
 % AUXILIAR
 % =========================================================================
 function est = zAest(z)
 % ZAEST  Pasa el vector de estado z al formato "est" que usan los controladores (P4/P5).
     est.X = z(1);  est.Y = z(2);  est.psi = z(3);
     est.vx = z(4); est.vy = z(5); est.r = z(6);
+end
+
+function z = estAz(est)
+% ESTAZ  Al revés: de "est" al vector z (para controlTV, que trabaja con z).
+    z = [est.X; est.Y; est.psi; est.vx; est.vy; est.r];
 end

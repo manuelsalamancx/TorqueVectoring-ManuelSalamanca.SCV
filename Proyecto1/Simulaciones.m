@@ -152,7 +152,7 @@ title(ax2, 'Perfil de velocidad (planificación) y vuelta de Autocross');
 % vueltasAnim = cuántas vueltas se ven;  "cada" = fotogramas que se saltan (más alto = más rápido)
 animarE3(centro, cono_izq, cono_der, E3, nombres, colores, coche, 2, 2);
 
-%% 6 · E4 · ACC, seguimiento del líder (P3)
+%% 6 · E4a · ACC, seguimiento del líder (P3)
 esc.lead_X0 = 30;   % posición inicial del líder [m]
 esc.Tmax    = 22;   % duración [s]
 z0 = [0; 0; 0; 0; 0; 0];
@@ -174,6 +174,54 @@ subplot(2,1,2);  hold on;  grid on;
 plot(E4{3}.t, E4{3}.d_des, 'k--', 'LineWidth', 1.5);
 for i = 1:nM, plot(E4{i}.t, E4{i}.gap, '-', 'Color', colores{i}, 'LineWidth', 1.6); end
 xlabel('t [s]');  ylabel('separación [m]');  legend(['deseada', nombres], 'Location','southeast');
+
+%% 7 · E4b · Parada de emergencia con sensores reales (P5)
+[centroP5, cono_izq5, cono_der5] = generarPista(3.0);       % pista de la P4/P5 (la del profe)
+io = round(size(centroP5,1)*0.35);                           % obstáculo a ~1/3 de vuelta (como en la P5)
+obst.X = centroP5(io,1);  obst.Y = centroP5(io,2);
+tipos = {'bici', '4R', 'TV'};
+
+E4b = cell(1,nM);
+fprintf('E4b · Parada de emergencia (sensores + EKF + TTC)\n');
+for i = 1:nM
+    rng(1);                                                  % mismo ruido para los tres
+    E4b{i} = simularE4b(p, ctrl, centroP5, obst, p.dt, tipos{i}, coche);
+    h = E4b{i};  e = hypot(h.X - h.Xh, h.Y - h.Yh);
+    if min(h.d_obs) > 1.5, res = 'para a tiempo'; else, res = '¡CHOCA!'; end
+    fprintf('   %-14s  error del EKF %.2f m (máx %.2f) · se para a %.1f m del obstáculo (%s)\n', ...
+        nombres{i}, mean(e), max(e), min(h.d_obs), res);
+end
+
+% El TV sin filtro, para ver qué hace el ruido de los sensores
+pSin = p;  pSin.tau_tv = 0;  rng(1);
+hSin = simularE4b(pSin, ctrl, centroP5, obst, p.dt, 'TV', coche);
+fprintf('   TV · cambio medio de Mz cada 2 ms: sin filtro %.0f N·m · con filtro %.0f N·m\n', ...
+    mean(abs(diff(hSin.Mz))), mean(abs(diff(E4b{3}.Mz))));
+
+% --- Figura ---
+fig = figure('Name','E4b · Parada de emergencia', 'Color','w', 'Position',[60 60 1300 520]);
+try, theme(fig,'light'); catch, end
+ax = subplot(2,2,[1 3]);
+dibujarCircuito(ax, centroP5, cono_izq5, cono_der5);
+h = E4b{3};
+hR = plot(ax, h.X,  h.Y,  'k-',  'LineWidth', 1.6);
+hE = plot(ax, h.Xh, h.Yh, 'm--', 'LineWidth', 1.1);
+hO = plot(ax, obst.X, obst.Y, 'rx', 'MarkerSize', 16, 'LineWidth', 3);
+legend(ax, [hR hE hO], {'real', 'estimada (EKF)', 'obstáculo'}, 'Location','southoutside', 'Orientation','horizontal');
+title(ax, sprintf('%s: lo que pasa y lo que cree el coche', nombres{3}));
+
+ax2 = subplot(2,2,2);  hold(ax2,'on');  grid(ax2,'on');
+for i = 1:nM, plot(ax2, E4b{i}.t, E4b{i}.vx*3.6, '-', 'Color', colores{i}, 'LineWidth', 1.6); end
+k0 = find(E4b{3}.stop, 1);
+if ~isempty(k0), plot(ax2, E4b{3}.t(k0)*[1 1], ylim(ax2), 'r--'); end
+ylabel(ax2, 'velocidad [km/h]');  legend(ax2, nombres, 'Location','northeast');
+title(ax2, 'Velocidad (línea roja = salta el TTC)');
+
+ax3 = subplot(2,2,4);  hold(ax3,'on');  grid(ax3,'on');
+plot(ax3, hSin.t, hSin.Mz, '-', 'Color', [0.75 0.75 0.75], 'LineWidth', 0.8);
+plot(ax3, E4b{3}.t, E4b{3}.Mz, '-', 'Color', colores{3}, 'LineWidth', 1.6);
+xlabel(ax3, 't [s]');  ylabel(ax3, 'M_z [N·m]');  legend(ax3, {'sin filtro', 'con filtro'}, 'Location','southoutside', 'Orientation','horizontal');
+title(ax3, 'Momento del TV con sensores reales');
 
 %% Funciones de las pruebas
 
@@ -596,4 +644,91 @@ function Vl = liderVel(t)
     else
         Vl = max(8, v_cru - 3*(t-14));
     end
+end
+
+function [centro, cono_izq, cono_der] = generarPista(ancho)
+% GENERARPISTA  Pista de autocross de la P4/P5 (la del profesor, tal cual).
+    N = 240;  s = linspace(0, 2*pi, N+1)';  s(end) = [];
+    a = 40;  b = 26;
+    xc = a*cos(s);
+    yc = b*sin(s) + 6*sin(2*s);
+    centro = [xc, yc];
+    dx = gradient(xc);  dy = gradient(yc);
+    Ln = hypot(dx, dy);  nx = -dy./Ln;  ny = dx./Ln;
+    cono_izq = [xc + (ancho/2)*nx, yc + (ancho/2)*ny];
+    cono_der = [xc - (ancho/2)*nx, yc - (ancho/2)*ny];
+end
+
+function med = sensores(z, u, p, k)
+% SENSORES  Lo que miden los sensores a partir del coche real (P5):
+%   IMU (aceleración y giro) con ruido en cada paso, GPS con ruido a 20 Hz,
+%   salvo durante un apagón (p.gps_corte).
+    vx = z(4);  vy = z(5);  r = z(6);  Fx = u(1);
+    Fx_max = (p.mu_d*p.lt + p.mu_t*p.ld)*p.m*p.g/(p.ld + p.lt);
+    Fx = max(min(Fx, Fx_max), -Fx_max);
+    Faero = 0.5*p.rho*p.Cd*p.Af*vx^2;  Frod = p.fr*p.m*p.g*cos(p.theta);  Fpend = p.m*p.g*sin(p.theta);
+    ax_true = (Fx - Faero - sign(vx)*Frod - Fpend)/p.m + vy*r;
+
+    % IMU
+    med.acc  = ax_true + p.acc_sigma*randn;
+    med.gyro = r + p.gyro_bias + p.gyro_sigma*randn;
+
+    % GPS (1 de cada p.gps_cada pasos), salvo durante un apagón
+    t = (k-1)*p.dt;
+    en_corte = ~isempty(p.gps_corte) && t >= p.gps_corte(1) && t <= p.gps_corte(2);
+    med.hay_gps = (mod(k-1, p.gps_cada) == 0) && ~en_corte;
+    if med.hay_gps
+        med.gps_X = z(1) + p.gps_sigma*randn;
+        med.gps_Y = z(2) + p.gps_sigma*randn;
+    else
+        med.gps_X = NaN;  med.gps_Y = NaN;
+    end
+end
+
+function hist = simularE4b(p, ctrl, centro, obst, dt, tipo, coche)
+% SIMULARE4B  Parada de emergencia (P5): el coche recorre la pista viendo solo lo que
+%   le dicen los sensores (GPS + IMU -> EKF) y frena a fondo si el TTC baja del umbral.
+%     tipo = 'bici', '4R' o 'TV'.  En el TV, controlTV usa el estado ESTIMADO
+%     (el giro r es el del giróscopo, con ruido).
+    plan = coche.perfil(centro, ctrl, p);                    % velocidad planificada
+    dir0 = atan2(centro(2,2)-centro(1,2), centro(2,1)-centro(1,1));
+    z = [centro(1,1); centro(1,2); dir0; 0.5*plan.v(1); 0; 0];
+
+    % Memorias de cada módulo (como en la P5)
+    mem_e.xh = z(1:4);  mem_e.P = diag([1 1 0.2 1]);         % EKF
+    mem_l.Fx_prev = 0;                                       % longitudinal (jerk)
+    mem_a.idx = 1;                                           % lateral (por dónde voy)
+    mem_s.latched = false;                                   % emergencia (cerrojo)
+    mem_tv.Mz = 0;                                           % filtro del TV
+    u = [0; 0];
+
+    Nmax = 40000;  k_fin = Nmax;
+    hist.t = nan(1,Nmax); hist.X = nan(1,Nmax); hist.Y = nan(1,Nmax); hist.vx = nan(1,Nmax);
+    hist.Xh = nan(1,Nmax); hist.Yh = nan(1,Nmax); hist.d_obs = nan(1,Nmax);
+    hist.stop = false(1,Nmax); hist.Mz = zeros(1,Nmax);
+    for k = 1:Nmax
+        med = sensores(z, u, p, k);                                  % (1) sensores
+        [est, mem_e] = coche.estimador(med, u, p, mem_e, dt);        % (2) EKF
+        ref.v_set = plan.v(mem_a.idx);                               % (3) longitudinal: ACC con
+        ref.lead_X = est.X + 1e6;  ref.lead_vx = ref.v_set;          %     la velocidad planificada
+        [Fx, mem_l] = coche.controlACC(est, ref, p, mem_l);
+        [delta, mem_a] = coche.lateral(est, centro, p, mem_a);       % (4) lateral: Pure Pursuit
+        [stop, mem_s]  = coche.emergencia(est, obst, p, mem_s);      % (5) emergencia: TTC
+        if stop, Fx = -p.Fx_brake_max; end
+        u = [Fx; delta];
+        switch tipo                                                  % (6) el coche real
+            case 'bici', z = pasoDinamico(z, u, p, dt);  Mz = 0;
+            case '4R',   z = coche.paso(z, u, p, dt);    Mz = 0;
+            case 'TV'
+                Mz = coche.controlTV(coche.vector(est), u, p);       % TV con el estado ESTIMADO
+                if p.tau_tv > 0, [Mz, mem_tv] = coche.filtroTV(Mz, mem_tv, p, dt); end   % filtro
+                z  = coche.paso(z, [u; Mz], p, dt);
+        end
+        hist.t(k) = (k-1)*dt;  hist.X(k) = z(1);  hist.Y(k) = z(2);  hist.vx(k) = z(4);
+        hist.Xh(k) = est.X;  hist.Yh(k) = est.Y;  hist.Mz(k) = Mz;
+        hist.d_obs(k) = hypot(z(1)-obst.X, z(2)-obst.Y);  hist.stop(k) = stop;
+        if stop && z(4) < 0.1 && k > 50, k_fin = k; break; end
+    end
+    f = 1:k_fin;
+    for c = {'t','X','Y','vx','Xh','Yh','d_obs','stop','Mz'}, hist.(c{1}) = hist.(c{1})(f); end
 end
