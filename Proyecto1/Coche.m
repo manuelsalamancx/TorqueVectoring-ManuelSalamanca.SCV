@@ -13,6 +13,9 @@ function coche = Coche()
 %   Notación:  z = [X; Y; psi; vx; vy; r]   estado
 %              u = [Fx; delta]  o  [Fx; delta; Mz]   mando
 %   Todos los modelos tienen la forma  z_next = modelo(z, u, p, dt).
+%
+%   Cada función lleva una línea ORIGEN: 'propio' = hecho en este proyecto;
+%   'P3', 'P4', 'P5' = sacado de esa práctica (sin cambios o mejorado).
 
     % =====================================================================
     % 1 · PARÁMETROS DEL VEHÍCULO
@@ -120,24 +123,28 @@ end
 % =========================================================================
 function z_next = pasoDinamico4R(z, u, p, dt)
 % PASODINAMICO4R  Modelo dinámico de 4 ruedas con un motor en cada rueda.
-%   Avanza el coche un instante dt. Por fuera es igual que la bici (pasoDinamico):
-%     entradas:  z  = [X; Y; psi; vx; vy; r]   estado actual
+%   ORIGEN: propio (parte del modelo de bicicleta de la P2)
+
+%     entradas:  z  = [X; Y; psi; vx; vy; r]  [posicion, hacia donde mira,
+%     vel en x, vel en y, velocidad de giro]
+
 %                u  = [Fx; delta]  o  [Fx; delta; Mz]
 %                     Fx    = empuje total pedido por el controlador de velocidad [N]
 %                     delta = ángulo del volante [rad]
-%                     Mz    = momento de vectorización pedido por controlTV [N·m] (0 si no se da)
+%                     Mz    = momento de vectorización pedido por controlTV [N·m]
+
 %                p  = parámetros del vehículo,   dt = paso de tiempo [s]
+
 %     salida:    z_next = estado un instante dt después
-%   Todos los vectores de 4 elementos siguen el orden [DI; DD; TI; TD]
-%   (D = delantera, T = trasera, I = izquierda, D = derecha).
+%   Todos los vectores de 4 elementos siguen el orden [DI; DD; TI; TD] (D = delantera, T = trasera, I = izquierda, D = derecha).
 
     % ===== 1) Entradas y estado =====
-    Fx = u(1);  delta = u(2);                    % empuje total y ángulo del volante
-    Mz = 0;  if numel(u) >= 3, Mz = u(3); end    % momento de vectorización (0 = sin TV)
-    X  = z(1);  Y  = z(2);  psi = z(3);          % posición y rumbo
-    vx = z(4);  vy = z(5);  r   = z(6);          % velocidad hacia delante, de lado (cangrejeo) y de giro
-    L  = p.ld + p.lt;                            % batalla: distancia entre ejes [m]
-    vx_c = max(vx, 1.0);                         % velocidad corregida para no dividir por 0
+    Fx = u(1);  delta = u(2);                    %  empuje total y ángulo del volante
+    Mz = 0;  if numel(u) >= 3, Mz = u(3); end    %  momento del TV (0 si no se da = coche sin TV)
+    X  = z(1);  Y  = z(2);  psi = z(3);          %  descomposición de vectores
+    vx = z(4);  vy = z(5);  r   = z(6);          % 
+    L  = p.ld + p.lt;                            % 
+    vx_c = max(vx, 1.0);                         %  para no dividir entre 0
 
     % ===== 2) Posición de cada rueda respecto al CG [m] =====
     Xw = [ p.ld;            p.ld;           -p.lt;            -p.lt          ];   % + delante, - detrás
@@ -149,7 +156,7 @@ function z_next = pasoDinamico4R(z, u, p, dt)
     Rg = p.m*p.g*sin(p.theta);                   % pendiente
 
     % ===== 4) Peso de cada rueda (Fz) =====
-    % 4a) Coche parado: el peso se reparte según la posición del CG (sumatorio de momentos)
+    % 4a) Coche parado: el peso se reparte según la posición del CG.
     Fz_estatica = ((p.m*p.g)/(2*L))*[p.lt; p.lt; p.ld; p.ld];
 
     % 4b) Aceleraciones ESTIMADAS: las reales salen al final con las fuerzas de las ruedas,
@@ -158,11 +165,11 @@ function z_next = pasoDinamico4R(z, u, p, dt)
     ax_est = (max(min(Fx, Fx_lim), -Fx_lim) - Ra - sign(vx)*Rr - Rg)/p.m;  % lo que pide el motor, recortado al agarre
     ay_est = vx*r;                               % centrípeta (curva estable)
 
-    % 4c) Transferencias de peso (sumatorio de momentos con la inercia en el CG, a altura h_cg)
+    % 4c) Transferencias de peso (se obtiene con el sumatorio de momentos, para cada una de las ruedas)
     IncF_ac  = ((p.m*ax_est*p.h_cg)/(2*L))            * [-1; -1;  1;  1];   % al acelerar, el peso se va atrás
-    IncF_gir = ((p.m*ay_est*p.h_cg)/(2*p.distruedas)) * [-1;  1; -1;  1];   % en curva a la izq., se va a la dcha
+    IncF_gir = ((p.m*ay_est*p.h_cg)/(2*p.distruedas)) * [-1;  1; -1;  1];   % en una curva para un lado, el peso se va al lado opuesto
 
-    % 4d) Peso total de cada rueda. Si sale negativo, la rueda está en el aire: se pone a 0
+    % 4d) Peso total de cada rueda. Si sale negativo, se pone a 0
     Fz = max(Fz_estatica + IncF_ac + IncF_gir, 0);
 
     % ===== 5) Deriva de cada rueda (alpha) =====
@@ -173,31 +180,37 @@ function z_next = pasoDinamico4R(z, u, p, dt)
     delta4    = [delta; delta; 0; 0];            % hacia dónde apunta cada rueda (las traseras no giran)
     alpha4    = delta4 - vruedas_y./vruedas_x;   % deriva = hacia dónde apunta - hacia dónde va [rad]
 
-    % ===== 6) Fuerza lateral de cada rueda (neumático lineal, como un muelle) =====
-    % Cad y Cat son de todo el eje: cada rueda lleva la mitad
+    % ===== 6) Fuerza lateral de cada rueda =====
+    % Cad y Cat vienen del modelo de la bicicleta, que simula dos ruedas,
+    % cada rueda en este modelo de 4 trae la mitad
     Ca4 = 0.5*[p.Cad; p.Cad; p.Cat; p.Cat];      % rigidez de deriva de cada rueda [N/rad]
-    Fy4 = Ca4.*alpha4;                           % fuerza lateral que pide cada rueda [N]
+    Fy4 = Ca4.*alpha4;                           % fuerza lateral que pide cada rueda al girar [N]
 
     % ===== 7) Fuerza longitudinal de cada rueda: reparto según agarre + vectorización =====
-    % 7a) Agarre que le queda a cada rueda para empujar, después de lo que gasta en girar
-    %     (Pitágoras en el círculo). Si ya lo gasta todo en girar, le queda 0.
+    % 7a) Agarre que le queda a cada rueda para empujar. Sabemos Fy y Fz,
+    % con pitagoras y el circulo de fricción podemos calcular la Fx
+    % disponible
+
     mu4     = [p.mu_d; p.mu_d; p.mu_t; p.mu_t];          % adherencia de cada rueda
     Fxdisp4 = sqrt(max((mu4.*Fz).^2 - Fy4.^2, 0));        % agarre libre para empujar [N]
 
     % 7b) Reparto: cada rueda pone una parte del total proporcional a lo que le queda.
-    %     Los cuatro w suman 1, así que el empuje total no cambia. En recta sale
-    %     proporcional al peso de cada rueda (como el antiguo reparto por ejes).
+    %     Calculamos la proporción que le corresponde a cada rueda para
+    %     luego multiplicarla por el empuje total Fx (los 4 w suman 1)
     w4 = Fxdisp4./max(sum(Fxdisp4), 1e-6);                % parte del empuje de cada rueda
 
-    % 7c) Vectorización: el controlador pide Mz y lo convertimos en más empuje
+    % 7c) Vectorización: el controlador TV pide Mz para contrarrestar subviraje y lo convertimos en más empuje
     %     fuera (+) y menos dentro (-). Mz = 2*tw*IncFruedas. El total no cambia.
     %     Se utiliza para que el coche no subvire.
     IncFruedas = Mz/(2*p.distruedas);                     % empuje extra de cada rueda [N]
 
-    % Empuje final de cada rueda: reparto según agarre + vectorización
+    % Empuje final de cada rueda: reparto según agarre + vectorización. Fx
+    % viene del control de velocidad (controlPI en E1-E3, controlACC en E4),
+    % que sigue la velocidad que decide el planificador.
     Fx4 = Fx*w4 + IncFruedas*[-1; 1; -1; 1];
 
-    % 7d) Límite de cada motor (tracción) y de cada rueda (frenada)
+    % 7d) Límite de cada motor (tracción) y de cada rueda (frenada), para
+    % comprobar que no nos pasemos
     Fx4 = max(min(Fx4, p.Fx_motor_max), -p.Fx_regen_max);
 
     % ===== 8) Círculo de fricción de cada rueda: Fx^2 + Fy^2 <= (mu*Fz)^2 =====
@@ -230,8 +243,11 @@ end
 % =========================================================================
 function Mz = controlTV(z, u, p)
 % CONTROLTV  Vectorización de par: control proporcional de la velocidad de giro.
+%   ORIGEN: propio
 %   Compara cuánto gira el coche (r) con cuánto debería girar según el
 %   volante (r_ref) y pide un momento Mz para corregir la diferencia.
+%   Intentamos que el coche gire como uno neutro (Ackermann): quitar el subviraje.
+
 %     entradas: z = estado [X; Y; psi; vx; vy; r],  u = [Fx; delta],  p = parámetros
 %     salida:   Mz = momento de vectorización [N·m]
 
@@ -242,7 +258,7 @@ function Mz = controlTV(z, u, p)
     L     = p.ld + p.lt;         % batalla
 
     % ===== 2) Referencia: cuánto debería girar según el volante =====
-    r_ref = (vx*tan(delta))/L;
+    r_ref = (vx*tan(delta))/L; %Ackermann
 
     % ===== 3) Límite 1: no pedir un giro imposible (a_y = vx*r <= mu*g) =====
     r_lim = (p.mu_t*p.g)/vx;
@@ -251,19 +267,20 @@ function Mz = controlTV(z, u, p)
     % ===== 4) Ley de control proporcional =====
     Mz = p.Kr*(r_ref - r);
 
-    % ===== 5) Límite 2: no pedir más momento del tope =====
+    % ===== 5) Límite 2: no pedir más momento del tope (-600, 600) =====
     Mz = max(min(Mz, p.Mz_max), -p.Mz_max);
 end
 
 
 function [Mz, mem] = filtroTV(Mz_pedido, mem, p, dt)
 % FILTROTV  Filtro paso bajo de primer orden para el momento del TV.
-%   Con sensores reales, el giro (giróscopo) y el volante (Pure Pursuit sobre el
-%   estado estimado) llegan con ruido, y Kr lo amplifica: los motores cambiarían
-%   el par cientos de N·m cada 2 ms. El filtro deja pasar los cambios lentos (las
-%   curvas) y quita los rápidos (el ruido):
-%       Mz <- Mz + (dt/tau)*(Mz_pedido - Mz)
-%     mem.Mz = último momento filtrado (empieza en 0)
+%   ORIGEN: propio
+
+%       Kr del apartado anterior es muy grande y amplifica el ruido de los
+%       sensores, por lo tanto se diseña un filtro paso bajo que solo deja
+%       pasar los cambios LENTOS (las curvas) y quita los RÁPIDOS (el ruido),
+%       guardando en mem.Mz el valor anterior.
+%       
     if ~isfield(mem, 'Mz'), mem.Mz = 0; end
     mem.Mz = mem.Mz + (dt/p.tau_tv)*(Mz_pedido - mem.Mz);
     Mz = mem.Mz;
@@ -275,10 +292,9 @@ end
 % =========================================================================
 function [Fx, e_int] = controlPI(v_ref, a_ref, vx, e_int, dt, ctrl, p)
 % CONTROLPI  Controlador de velocidad: feedforward + PI, con saturación y anti-windup.
-%   a_ref = aceleración que pide el perfil (0 si la velocidad objetivo es constante,
-%   y entonces se comporta como un PI normal).
-
-    % 1) Error de velocidad
+%   ORIGEN: propio (feedforward como el ACC de la P3)
+%   
+    % 1) Error de velocidad, cuanto me falta
     e = v_ref - vx;
 
     % 2) Feedforward: la fuerza que hace falta "sin pensar" (aceleración + aire + rodadura)
@@ -303,6 +319,7 @@ end
 
 function [Fx, mem] = controlACC(est, ref, p, mem)
 % CONTROLACC  ACC con intervalo de tiempo constante (P3).
+%   ORIGEN: P3, sin cambios
     vx = est.vx;
     d_des = p.d0 + p.h*vx;                         % distancia deseada
     e_gap = (ref.lead_X - est.X) - d_des;          % error de separación
@@ -322,22 +339,30 @@ end
 % =========================================================================
 function v = planificarVelocidad(R, ctrl, p)
 % PLANIFICARVELOCIDAD  Velocidad máxima para tomar una curva de radio R sin derrapar.
+%   ORIGEN: propio
 %   Sale de a_y = v^2/R <= k*mu*g   ->   v = sqrt(k*mu*g*R)
 %     entradas: R = radio de la curva [m], ctrl.k_agres = agresividad (0-1), p = parámetros
 %     salida:   v = velocidad objetivo [m/s]
     mu = min(p.mu_d, p.mu_t);                  % manda el eje con MENOS agarre
-    v  = sqrt(ctrl.k_agres*mu*p.g*abs(R));     % abs: da igual si la curva es a izq. o dcha.
+    v  = sqrt(ctrl.k_agres*mu*p.g*abs(R));     % 
     v  = min(v, ctrl.v_cru);                   % en rectas (R enorme) no pasar de la velocidad máxima
 end
 
 
 function plan = perfilVelocidad(path, ctrl, p)
+
 % PERFILVELOCIDAD  Velocidad objetivo en cada punto de un circuito cerrado (planificación).
+%   ORIGEN: propio (método de Kapania, Subosits y Gerdes)
 %   1) En cada punto, la máxima que deja la curva:     v = sqrt(k*mu*g*R)
 %   2) Frenar ANTES de las curvas y acelerar al salir, con lo que queda del círculo
 %      de fricción después de girar:                   a_x = sqrt((k*mu*g)^2 - (v^2/R)^2)
+
 %     entradas: path = línea central [x y] (N x 2, cerrada), ctrl.k_agres, ctrl.v_cru, p
 %     salida:   plan.v = velocidad objetivo [m/s], plan.R = radio [m], plan.ds = distancia al siguiente [m]
+
+%     en otras palabras, le entra la trayectoria y nos saca la velocidad en
+%     cada punto del circuito
+
     N  = size(path,1);
     P0 = circshift(path, 1);  P2 = circshift(path, -1);       % punto anterior y siguiente
 
@@ -378,6 +403,7 @@ end
 % =========================================================================
 function [delta, mem] = controlLateral(est, path, p, mem)
 % CONTROLLATERAL  Pure Pursuit (P4, Coulter 1992) que recuerda por dónde va el coche.
+%   ORIGEN: P4, mejorado (ventana de búsqueda y contador de vueltas)
 %   Busca el punto más cercano solo un poco por delante del anterior (mem.idx), para
 %   no confundirse donde el camino se pisa a sí mismo (vueltas repetidas, cruce del 8).
 %   Sirve para caminos abiertos (skidpad) y cerrados (circuito): si el último punto
@@ -435,6 +461,7 @@ end
 % =========================================================================
 function [est, mem] = estimadorEstado(med, u, p, mem, dt)
 % ESTIMADORESTADO  Filtro de Kalman extendido (EKF) que junta GPS + IMU (P5).
+%   ORIGEN: P5, sin cambios
 %   xh = [X; Y; psi; vx] estado estimado;  mem guarda xh y su covarianza P.
 
     % 1) Estimación anterior
@@ -478,6 +505,7 @@ end
 
 function [stop, mem] = frenadoEmergencia(est, obst, p, mem)
 % FRENADOEMERGENCIA  Frenada autónoma de emergencia por TTC (time to collision), P5.
+%   ORIGEN: P5, sin cambios
     dx = obst.X - est.X;  dy = obst.Y - est.Y;
     rango = hypot(dx, dy);                                  % distancia al obstáculo
     delante = (cos(est.psi)*dx + sin(est.psi)*dy) > 0;      % ¿está en el sentido de la marcha?
@@ -498,11 +526,13 @@ end
 % =========================================================================
 function est = zAest(z)
 % ZAEST  Pasa el vector de estado z al formato "est" que usan los controladores (P4/P5).
-    est.X = z(1);  est.Y = z(2);  est.psi = z(3);
+%   ORIGEN: auxiliar propia (formato de la P4/P5)
+    est.X = z(1);  est.Y = z(2);  est.psi = z(3);       %me identifica el donde estoy y a cuanto estoy
     est.vx = z(4); est.vy = z(5); est.r = z(6);
 end
 
 function z = estAz(est)
 % ESTAZ  Al revés: de "est" al vector z (para controlTV, que trabaja con z).
+%   ORIGEN: auxiliar propia
     z = [est.X; est.Y; est.psi; est.vx; est.vy; est.r];
 end
