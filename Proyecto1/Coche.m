@@ -121,7 +121,7 @@ end
 % =========================================================================
 % MODELO DEL COCHE
 % =========================================================================
-function z_next = pasoDinamico4R(z, u, p, dt)
+function [z_next, ruedas] = pasoDinamico4R(z, u, p, dt)
 % PASODINAMICO4R  Modelo dinámico de 4 ruedas con un motor en cada rueda.
 %   ORIGEN: propio (parte del modelo de bicicleta de la P2)
 
@@ -136,6 +136,7 @@ function z_next = pasoDinamico4R(z, u, p, dt)
 %                p  = parámetros del vehículo,   dt = paso de tiempo [s]
 
 %     salida:    z_next = estado un instante dt después
+%                ruedas = (opcional) fuerzas de cada rueda, para dibujar los círculos de fricción
 %   Todos los vectores de 4 elementos siguen el orden [DI; DD; TI; TD] (D = delantera, T = trasera, I = izquierda, D = derecha).
 
     % ===== 1) Entradas y estado =====
@@ -235,6 +236,12 @@ function z_next = pasoDinamico4R(z, u, p, dt)
     Y_next   = Y + (vx*sin(psi) + vy*cos(psi))*dt;
     psi_next = psi + r*dt;
     z_next   = [X_next; Y_next; psi_next; vx_next; vy_next; r_next];
+
+    % ===== 11) (Opcional) Fuerzas de cada rueda, para dibujarlas =====
+    if nargout > 1
+        ruedas.Fz = Fz;  ruedas.Fx = Fx4;  ruedas.Fy = Fy4;   % peso y fuerzas que consigue cada rueda [N]
+        ruedas.Fmax = Fmax4;  ruedas.k = k4;                 % radio del círculo (mu*Fz) y recorte (1 = cabe)
+    end
 end
 
 

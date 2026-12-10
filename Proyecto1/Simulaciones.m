@@ -200,6 +200,12 @@ animarMz(centro, cono_izq, cono_der, E3{3}, coche, 1, 3, '');
 % Argumentos: velocidad [m/s], radio [m], duración [s], fotogramas que se saltan, '' / 'subviraje.gif' / 'subviraje.mp4'
 demoSubviraje(coche, 12, 20, 5, 10, '');
 
+%% 5f · E3 · Círculos de fricción de cada rueda en una vuelta
+% Una vuelta del coche con TV y el círculo de fricción de cada rueda (mu·Fz), que crece y encoge
+% con el peso que le cae a cada rueda al acelerar, frenar y girar.
+% Necesita la sección 5 (circuito y E3). Último argumento: '' / 'circulos.gif' / 'circulos.mp4'
+animarCirculos(centro, cono_izq, cono_der, E3{3}, coche, 1, 3, '');
+
 %% 6 · E4a · ACC, seguimiento del líder (P3)
 esc.lead_X0 = 30;   % posición inicial del líder [m]
 esc.Tmax    = 22;   % duración [s]
@@ -542,7 +548,7 @@ function hist = simularE3(p, ctrl, centro, ancho, nVueltas, dt, modelo, coche)
     nR = floor(Nmax/nRec) + 1;
     hist.t = nan(1,nR); hist.X = nan(1,nR); hist.Y = nan(1,nR); hist.psi = nan(1,nR);
     hist.vx = nan(1,nR); hist.vref = nan(1,nR); hist.ect = nan(1,nR); hist.s = nan(1,nR);
-    hist.r = nan(1,nR); hist.delta = nan(1,nR); hist.vuelta = nan(1,nR); hist.nSal = nan(1,nR);
+    hist.r = nan(1,nR); hist.delta = nan(1,nR); hist.vy = nan(1,nR); hist.Fx = nan(1,nR); hist.vuelta = nan(1,nR); hist.nSal = nan(1,nR);
     hist.tVuelta = nan(1,nVueltas);  hist.salidas = 0;  hist.errMax = 0;
     fuera = false;  vAnt = 0;  tAnt = 0;  r = 0;
 
@@ -574,12 +580,12 @@ function hist = simularE3(p, ctrl, centro, ancho, nVueltas, dt, modelo, coche)
             r = r + 1;
             hist.t(r) = t;  hist.X(r) = z(1);  hist.Y(r) = z(2);  hist.psi(r) = z(3);
             hist.vx(r) = z(4);  hist.vref(r) = v_ref;  hist.ect(r) = ect;  hist.s(r) = i;
-            hist.r(r) = z(6);  hist.delta(r) = delta;  hist.vuelta(r) = mem.vueltas + 1;  hist.nSal(r) = hist.salidas;
+            hist.r(r) = z(6);  hist.delta(r) = delta;  hist.vy(r) = z(5);  hist.Fx(r) = Fx;  hist.vuelta(r) = mem.vueltas + 1;  hist.nSal(r) = hist.salidas;
         end
         if mem.vueltas >= nVueltas || any(~isfinite(z)), break; end
     end
     f = 1:r;
-    for c = {'t','X','Y','psi','vx','vref','ect','s','r','delta','vuelta','nSal'}, hist.(c{1}) = hist.(c{1})(f); end
+    for c = {'t','X','Y','psi','vx','vref','ect','s','r','delta','vy','Fx','vuelta','nSal'}, hist.(c{1}) = hist.(c{1})(f); end
     hist.plan       = plan;
     hist.tAutocross = hist.tVuelta(1);
     hist.tTrackdrive = sum(hist.tVuelta);
@@ -952,6 +958,94 @@ function demoSubviraje(coche, v, R, T, cada, archivo)
         Hs = S{c};  fprintf('   %-28s radio final %5.1f m · se abre %+5.2f m\n', casos{c,3}, ...
             Hs(end,5)/abs(Hs(end,6)), hypot(Hs(end,2), Hs(end,3)) - R);
     end
+end
+
+function animarCirculos(centro, cono_izq, cono_der, h, coche, nVueltas, cada, archivo)
+% ANIMARCIRCULOS  Una vuelta del coche con TV y el círculo de fricción de cada rueda.
+%   ORIGEN: propio
+%   Izquierda: el circuito y el coche.  Derecha: las 4 ruedas vistas desde arriba
+%   (DI DD arriba, TI TD abajo). En cada una:
+%     círculo = mu·Fz: lo máximo que puede dar la rueda. Crece y encoge con el peso que le cae.
+%     punto   = la fuerza que hace la rueda (arriba Fx, hacia los lados Fy).
+%     rojo    = la rueda está en el borde del círculo: patina.
+%     h        = historial de simularE3 del coche con TV
+%     nVueltas = vueltas que se animan;  cada = fotogramas que se saltan
+%     archivo  = '' (no se guarda), 'algo.gif' o 'algo.mp4'
+    p = coche.p;  dt = 0.002;
+    tinta = [0.13 0.15 0.19];  gris = [0.45 0.48 0.53];  naranja = [1.00 0.42 0.21];  rojo = [0.86 0.12 0.15];
+
+    tV = h.tVuelta(1:min(nVueltas, numel(h.tVuelta)));  tFin = sum(tV(~isnan(tV)));
+    kFin = find(h.t <= tFin, 1, 'last');
+
+    % ----- Fuerzas de cada rueda en cada instante (el mismo paso que hizo la simulación) -----
+    Fz = zeros(4,kFin);  Fxr = Fz;  Fyr = Fz;  Fmax = Fz;  kk = Fz;  Mz = zeros(1,kFin);
+    for k = 1:kFin
+        zk = [h.X(k); h.Y(k); h.psi(k); h.vx(k); h.vy(k); h.r(k)];
+        Mz(k) = coche.controlTV(zk, [h.Fx(k); h.delta(k)], p);
+        [~, rw] = coche.paso(zk, [h.Fx(k); h.delta(k); Mz(k)], p, dt);
+        Fz(:,k) = rw.Fz;  Fxr(:,k) = rw.Fx;  Fyr(:,k) = rw.Fy;  Fmax(:,k) = rw.Fmax;  kk(:,k) = rw.k;
+    end
+
+    fig = figure('Name','Círculos de fricción en una vuelta', 'Color','w', 'Position',[40 40 1380 680]);
+    try, theme(fig,'light'); catch, end
+
+    % ----- Circuito -----
+    axP = axes('Parent', fig, 'Position', [0.03 0.08 0.52 0.84]);
+    dibujarCircuito(axP, centro, cono_izq, cono_der);
+    hEst = plot(axP, NaN, NaN, '-', 'Color', naranja, 'LineWidth', 2.5);
+    forma = [2.4 0; -1.5 1.1; -0.8 0; -1.5 -1.1];
+    hCoche = patch(axP, 'XData', NaN, 'YData', NaN, 'FaceColor', [0.16 0.29 0.72], 'EdgeColor', tinta);
+    hTit = title(axP, '', 'FontSize', 13, 'Color', tinta);
+
+    % ----- Las 4 ruedas -----
+    pos = [0.60 0.53; 0.80 0.53; 0.60 0.07; 0.80 0.07];        % DI DD / TI TD, como vistas desde arriba
+    nom = {'Delantera izq.', 'Delantera dcha.', 'Trasera izq.', 'Trasera dcha.'};
+    S = 1600;  th = linspace(0, 2*pi, 90);
+    for w = 1:4
+        axW(w) = axes('Parent', fig, 'Position', [pos(w,:) 0.18 0.34]);  hold(axW(w), 'on');
+        axis(axW(w), 'equal');  axis(axW(w), [-S S -S S]);  axis(axW(w), 'off');
+        plot(axW(w), [-S S], [0 0], '-', 'Color', [0.88 0.89 0.91]);
+        plot(axW(w), [0 0], [-S S], '-', 'Color', [0.88 0.89 0.91]);
+        hCir(w) = patch(axW(w), 'Vertices', [cos(th') sin(th')], 'Faces', 1:numel(th), 'FaceColor', [1 0.92 0.86], ...
+            'EdgeColor', naranja, 'LineWidth', 2);              % círculo mu·Fz
+        hVec(w) = plot(axW(w), NaN, NaN, '-', 'Color', tinta, 'LineWidth', 1.5);
+        hPun(w) = plot(axW(w), NaN, NaN, 'o', 'MarkerSize', 9, 'MarkerFaceColor', tinta, 'MarkerEdgeColor', 'w');
+        text(axW(w), 0, S*1.15, nom{w}, 'HorizontalAlignment', 'center', 'FontWeight', 'bold', 'FontSize', 11, 'Color', tinta);
+        hTxt(w) = text(axW(w), 0, -S*1.18, '', 'HorizontalAlignment', 'center', 'FontSize', 10, 'Color', gris);
+    end
+    annotation(fig, 'textbox', [0.60 0.92 0.38 0.06], 'String', ...
+        'círculo = \mu·F_z  ·  punto = fuerza de la rueda (arriba F_x, lados F_y)  ·  rojo = patina', ...
+        'EdgeColor', 'none', 'FontSize', 10, 'Color', gris);
+
+    [~, ~, ext] = fileparts(archivo);
+    if strcmpi(ext, '.mp4'), vid = VideoWriter(archivo, 'MPEG-4');  vid.FrameRate = 15;  open(vid); end
+
+    % ----- Bucle -----
+    for k = unique([1:cada:kFin, kFin])
+        ini = max(1, k - 60);
+        set(hEst, 'XData', h.X(ini:k), 'YData', h.Y(ini:k));
+        R = [cos(h.psi(k)) -sin(h.psi(k)); sin(h.psi(k)) cos(h.psi(k))];
+        q = (R*forma')';
+        set(hCoche, 'XData', h.X(k) + q(:,1), 'YData', h.Y(k) + q(:,2));
+        for w = 1:4
+            Rw = Fmax(w,k);  fx = Fxr(w,k);  fy = Fyr(w,k);
+            set(hCir(w), 'Vertices', Rw*[cos(th') sin(th')]);
+            set(hVec(w), 'XData', [0 -fy], 'YData', [0 fx]);          % Fy positiva = hacia la izquierda
+            if kk(w,k) < 0.999, c = rojo; else, c = tinta; end      % en el borde: patina
+            set(hPun(w), 'XData', -fy, 'YData', fx, 'MarkerFaceColor', c);
+            set(hTxt(w), 'String', sprintf('F_z = %4.0f N   F_x = %+5.0f N', Fz(w,k), fx));
+        end
+        set(hTit, 'String', sprintf('t = %5.1f s  ·  %3.0f km/h  ·  M_z = %+4.0f N·m', h.t(k), h.vx(k)*3.6, Mz(k)));
+        drawnow;
+        if strcmpi(ext, '.gif')
+            [img, mapa] = rgb2ind(frame2im(getframe(fig)), 128);
+            if k == 1, imwrite(img, mapa, archivo, 'gif', 'LoopCount', Inf, 'DelayTime', 1/15);
+            else,      imwrite(img, mapa, archivo, 'gif', 'WriteMode', 'append', 'DelayTime', 1/15); end
+        elseif strcmpi(ext, '.mp4')
+            writeVideo(vid, getframe(fig));
+        end
+    end
+    if strcmpi(ext, '.mp4'), close(vid); end
 end
 
 function hist = simularE4(z0, p, esc, dt, modelo, coche)
