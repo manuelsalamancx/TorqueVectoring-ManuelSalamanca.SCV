@@ -37,6 +37,12 @@ xlabel('posición X [m]');  ylabel('velocidad [m/s]');  ylim([0 40]);
 legend(nombres, 'Location','northwest');
 title('E1 · Aceleración y frenada');
 
+%% 1b · E1 · Animación desde arriba
+% La aceleración vista desde arriba: cada coche en su carril, con las luces de freno y el
+% punto donde empieza a frenar. Necesita la sección 1.
+% Argumentos: cada (pasos que se saltan) · archivo ('' / 'E1.gif' / 'E1.mp4') · lento (1 = tiempo real)
+animarE1(E1, nombres, colores, p, 4, '', 2);
+
 %% 2 · E2 · Skidpad en 8 (P2 + P4)
 geom.R_in  = 15.25/2;                    % radio interior (conos azules) [m]
 geom.R_out = geom.R_in + 3;              % radio exterior (conos amarillos) [m]
@@ -104,8 +110,9 @@ legend(hL, nombres, 'Location','northeast');
 title('Skidpad en 8 · ● dentro del carril   ✕ se sale');
 
 %% 4 · E2 · Animación
-% "cada" = cuántos pasos se saltan entre fotogramas (más alto = más rápido)
-animarSkidpad(geom, pista, E2, nombres, colores, 40);
+% Un panel por coche. Argumentos: cada (pasos que se saltan, más = más rápido)
+% · archivo ('' / 'E2.gif' / 'E2.mp4') · lento (1 = tiempo real, 2 = la mitad de rápido)
+animarSkidpad(geom, pista, E2, nombres, colores, 40, '', 1);
 
 %% 5 · E3 · Autocross + Trackdrive (P4)
 ancho    = 3.0;      % ancho del carril [m]
@@ -149,8 +156,9 @@ legend(ax2, ['planificada', nombres], 'Location','southoutside', 'Orientation','
 title(ax2, 'Perfil de velocidad (planificación) y vuelta de Autocross');
 
 %% 5b · E3 · Animación de la carrera
-% vueltasAnim = cuántas vueltas se ven;  "cada" = fotogramas que se saltan (más alto = más rápido)
-animarE3(centro, cono_izq, cono_der, E3, nombres, colores, coche, 2, 2);
+% vueltasAnim = cuántas vueltas se ven;  cada = fotogramas que se saltan (más alto = más rápido)
+% archivo ('' / 'E3.gif' / 'E3.mp4') · lento (1 = tiempo real, 2 = la mitad de rápido)
+animarE3(centro, cono_izq, cono_der, E3, nombres, colores, coche, 2, 2, '', 1);
 
 %% 5c · E3 · Carrera entre distintos Kr (vectorización de par)
 % Mismo coche y mismo plan en el circuito del E3; solo cambia la ganancia Kr del TV.
@@ -205,6 +213,26 @@ demoSubviraje(coche, 12, 20, 5, 10, '');
 % con el peso que le cae a cada rueda al acelerar, frenar y girar.
 % Necesita la sección 5 (circuito y E3). Último argumento: '' / 'circulos.gif' / 'circulos.mp4'
 animarCirculos(centro, cono_izq, cono_der, E3{3}, coche, 1, 3, '');
+
+%% 5g · Vuelta al Nürburgring en 3D
+% Una vuelta al Nürburgring GP (trazado real, ~5,1 km) con el coche con TV y el de 4 ruedas sin TV.
+% El archivo Nuerburgring.csv tiene que estar en la misma carpeta que Simulaciones.
+[cN, bI, bD, anchoN] = generarNurburgring('Nuerburgring.csv', 1);   % línea central cada 1 m
+ctrlN = ctrl;  ctrlN.v_cru = 30;        % velocidad máxima 108 km/h, como lo que alcanza en el E3
+cochesN = [3 2];                        % 4 ruedas + TV y 4 ruedas
+NUR = cell(1, numel(cochesN));
+fprintf('Nürburgring GP · %.2f km\n', size(cN,1)/1000);
+for j = 1:numel(cochesN)
+    i = cochesN(j);
+    NUR{j} = simularE3(p, ctrlN, cN, anchoN, 1, 0.002, modelos{i}, coche);
+    fprintf('   %-14s  vuelta %6.2f s · salidas %d · error lateral máx %.2f m\n', ...
+        nombres{i}, NUR{j}.tVuelta(1), NUR{j}.salidas, NUR{j}.errMax);
+end
+
+% Animación en 3D. Argumentos: coche que sigue la cámara (1 = el de TV) · cada · archivo
+% ('' / 'nurburgring.mp4') · lento (1 = tiempo real) · vista ('persecucion' / 'cenital')
+% · tramo [t0 t1] en segundos ([] = la vuelta entera, ~3 min)
+animar3D(cN, bI, bD, NUR, nombres(cochesN), colores(cochesN), coche, 1, 1, '', 1, 'persecucion', [0 60]);
 
 %% 6 · E4a · ACC, seguimiento del líder (P3)
 esc.lead_X0 = 30;   % posición inicial del líder [m]
@@ -356,6 +384,115 @@ function [hist, t_evento] = simularE1(z0, p, ctrl, dt, Tmax, modelo, coche)
     hist.Fx = hist.Fx(f); hist.vr = hist.vr(f);
 end
 
+function animarE1(E1, nombres, colores, p, cada, archivo, lento)
+% ANIMARE1  La aceleración vista desde arriba: cada coche en su carril, la meta a 75 m y la
+%   caja de frenada hasta 100 m. Las luces de freno se encienden cuando el coche frena y se
+%   marca el punto donde empezó a frenar. Abajo, la velocidad frente a la posición.
+%     cada    = pasos de la simulación que se saltan entre fotogramas (más = más rápido)
+%     archivo = '' (no se guarda), 'algo.gif' o 'algo.mp4'
+%     lento   = cámara lenta del vídeo (1 = tiempo real, 2 = la mitad de rápido...)
+    if nargin < 6, archivo = ''; end
+    if nargin < 7, lento = 1; end
+    nC = numel(E1);
+    tinta = [0.13 0.15 0.19];  gris = [0.45 0.48 0.53];  rojo = [0.86 0.12 0.15];
+    fig = figure('Name','E1 · Aceleración desde arriba', 'Color','w', 'Position',[40 60 1400 660]);
+    try, theme(fig,'light'); catch, end
+
+    % ----- Pista vista desde arriba -----
+    axP = axes('Parent', fig, 'Position', [0.09 0.55 0.88 0.38]);  hold(axP,'on');
+    carril = 4;                                    % ancho de cada carril [m]
+    yC = ((nC:-1:1) - (nC+1)/2)*carril;            % centro del carril de cada coche
+    yA = nC*carril/2;  xFin = p.x_box + 12;
+    patch(axP, 'Vertices', [-5 -yA; xFin -yA; xFin yA; -5 yA], 'Faces', 1:4, 'FaceColor', [0.93 0.94 0.96], 'EdgeColor', 'none');
+    patch(axP, 'Vertices', [p.x_meta -yA; p.x_box -yA; p.x_box yA; p.x_meta yA], 'Faces', 1:4, ...
+        'FaceColor', [1 0.92 0.89], 'EdgeColor', 'none');
+    for c = 1:nC-1, plot(axP, [-5 xFin], [1 1]*(yC(c)+yC(c+1))/2, '--', 'Color', [0.78 0.80 0.84]); end
+    plot(axP, [0 0], [-yA yA], '-', 'Color', tinta, 'LineWidth', 2);
+    plot(axP, [p.x_meta p.x_meta], [-yA yA], '-', 'Color', tinta, 'LineWidth', 3);
+    plot(axP, [p.x_box p.x_box], [-yA yA], '-', 'Color', rojo, 'LineWidth', 3);
+    text(axP, 0, yA+1.6, 'salida', 'HorizontalAlignment','center', 'Color', tinta, 'FontSize', 11);
+    text(axP, p.x_meta, yA+1.6, sprintf('meta · %d m', p.x_meta), 'HorizontalAlignment','center', 'Color', tinta, 'FontSize', 11, 'FontWeight','bold');
+    text(axP, p.x_box, yA+1.6, sprintf('fin de la caja · %d m', p.x_box), 'HorizontalAlignment','center', 'Color', rojo, 'FontSize', 11, 'FontWeight','bold');
+    text(axP, (p.x_meta+p.x_box)/2, -yA-1.6, 'caja de frenada', 'HorizontalAlignment','center', 'Color', rojo, 'FontSize', 11);
+    axis(axP, 'equal');  xlim(axP, [-6 xFin]);  ylim(axP, [-yA-3 yA+3]);  axis(axP, 'off');
+    hTit = title(axP, '', 'FontSize', 14, 'Color', tinta);
+
+    largo = 3.0;  ancho = 1.4;                     % coche [m]
+    cuerpo = [0 -ancho/2; largo*0.75 -ancho/2; largo 0; largo*0.75 ancho/2; 0 ancho/2];
+    luz    = [0 -0.6; 0.35 -0.6; 0.35 0.6; 0 0.6];
+    for c = 1:nC
+        hEst(c)  = plot(axP, NaN, NaN, '-', 'Color', colores{c}, 'LineWidth', 3);
+        hCoc(c)  = patch(axP, 'Vertices', cuerpo, 'Faces', 1:5, 'FaceColor', colores{c}, 'EdgeColor', tinta);
+        hLuz(c)  = patch(axP, 'Vertices', luz, 'Faces', 1:4, 'FaceColor', [0.25 0.25 0.28], 'EdgeColor', 'none');
+        hVel(c)  = text(axP, 0, yC(c)+1.6, '', 'FontSize', 10, 'Color', tinta, 'FontWeight', 'bold');
+        hFre(c)  = plot(axP, NaN, NaN, 'v', 'MarkerSize', 9, 'MarkerFaceColor', rojo, 'MarkerEdgeColor', 'w');
+        hFreT(c) = text(axP, NaN, NaN, '', 'FontSize', 9, 'Color', rojo, 'HorizontalAlignment', 'center');
+        text(axP, -5.5, yC(c), nombres{c}, 'HorizontalAlignment', 'right', 'Color', colores{c}, 'FontWeight', 'bold', 'FontSize', 10);
+    end
+
+    % ----- Velocidad frente a posición -----
+    axV = axes('Parent', fig, 'Position', [0.09 0.09 0.88 0.36]);  hold(axV,'on');  grid(axV,'on');
+    vMax = max(cellfun(@(h) max(h.vx), E1))*3.6;
+    patch(axV, 'Vertices', [p.x_meta 0; p.x_box 0; p.x_box vMax*1.15; p.x_meta vMax*1.15], 'Faces', 1:4, ...
+        'FaceColor', [1 0.92 0.89], 'EdgeColor', 'none');
+    plot(axV, [p.x_meta p.x_meta], [0 vMax*1.15], '-', 'Color', tinta, 'LineWidth', 1.5);
+    plot(axV, [p.x_box p.x_box], [0 vMax*1.15], '-', 'Color', rojo, 'LineWidth', 1.5);
+    for c = 1:nC
+        hCur(c) = plot(axV, NaN, NaN, '-', 'Color', colores{c}, 'LineWidth', 2);
+        hPun(c) = plot(axV, NaN, NaN, 'o', 'MarkerSize', 8, 'MarkerFaceColor', colores{c}, 'MarkerEdgeColor', 'w');
+    end
+    xlim(axV, [-6 xFin]);  ylim(axV, [0 vMax*1.15]);
+    xlabel(axV, 'posición X [m]');  ylabel(axV, 'velocidad [km/h]');
+    legend(axV, hCur, nombres, 'Location', 'northwest');
+
+    % ----- Dónde empieza a frenar cada coche -----
+    kFre = zeros(1,nC);  tMeta = nan(1,nC);
+    for c = 1:nC
+        h = E1{c};
+        kf = find(h.vr == 0, 1);  if isempty(kf), kf = numel(h.t) + 1; end
+        kFre(c) = kf;
+        km = find(h.X >= p.x_meta, 1);  if ~isempty(km), tMeta(c) = h.t(km); end
+    end
+
+    % ----- Guardar (opcional) -----
+    dtSim = E1{1}.t(2) - E1{1}.t(1);
+    fps = 1/(cada*dtSim*lento);
+    [~, ~, ext] = fileparts(archivo);
+    if strcmpi(ext, '.mp4'), vid = VideoWriter(archivo, 'MPEG-4');  vid.FrameRate = fps;  open(vid); end
+
+    % ----- Bucle -----
+    nMax = max(cellfun(@(h) numel(h.t), E1));
+    for k = unique([1:cada:nMax, nMax])
+        for c = 1:nC
+            h = E1{c};  kk = min(k, numel(h.t));
+            x = h.X(kk);
+            set(hCoc(c), 'Vertices', cuerpo + [x - largo, yC(c)]);
+            set(hLuz(c), 'Vertices', luz + [x - largo - 0.1, yC(c)]);
+            set(hEst(c), 'XData', h.X(1:kk), 'YData', yC(c)*ones(1,kk));
+            frena = kk >= kFre(c);
+            if frena, set(hLuz(c), 'FaceColor', rojo); else, set(hLuz(c), 'FaceColor', [0.25 0.25 0.28]); end
+            if frena && h.vx(kk) > 0.1, est = '  FRENA'; elseif h.vx(kk) <= 0.1 && kk > 1, est = '  parado'; else, est = ''; end
+            set(hVel(c), 'Position', [x - largo, yC(c)+1.6, 0], 'String', sprintf('%.0f km/h%s', h.vx(kk)*3.6, est));
+            if frena && kFre(c) <= numel(h.t)
+                xf = h.X(kFre(c));
+                set(hFre(c), 'XData', xf, 'YData', yC(c) + carril/2 - 0.4);
+                set(hFreT(c), 'Position', [xf, yC(c) - carril/2 + 0.5, 0], 'String', sprintf('frena a %.1f m', xf));
+            end
+            set(hCur(c), 'XData', h.X(1:kk), 'YData', h.vx(1:kk)*3.6);
+            set(hPun(c), 'XData', x, 'YData', h.vx(kk)*3.6);
+        end
+        t = E1{1}.t(min(k, numel(E1{1}.t)));
+        if all(~isnan(tMeta)) && t >= max(tMeta)
+            set(hTit, 'String', sprintf('t = %5.2f s   ·   cruzan la meta en %.3f s', t, min(tMeta)));
+        else
+            set(hTit, 'String', sprintf('t = %5.2f s', t));
+        end
+        drawnow;
+        if strcmpi(ext, '.mp4'), writeVideo(vid, getframe(fig)); else, guardarFotograma(fig, archivo, k == 1, fps); end
+    end
+    if strcmpi(ext, '.mp4'), close(vid); end
+end
+
 function pista = generarSkidpad(geom, ds)
 % GENERARSKIDPAD  Camino del skidpad en 8 (reglamento FS): entrada recta,
 %   2 vueltas al círculo derecho (horario), 2 al izquierdo (antihorario) y salida.
@@ -462,32 +599,57 @@ function dibujarSkidpad(ax, geom, pista)
     xlabel(ax, 'X [m]');  ylabel(ax, 'Y [m]');
 end
 
-function animarSkidpad(geom, pista, E2, nombres, colores, cada)
-% ANIMARSKIDPAD  Repite el skidpad con los coches a la vez. Borde rojo = fuera del carril.
-    fig = figure('Name','E2 · Animación del skidpad', 'Color','w', 'Position',[80 80 1000 560]);
+function animarSkidpad(geom, pista, E2, nombres, colores, cada, archivo, lento)
+% ANIMARSKIDPAD  Repite el skidpad con un panel por coche, uno al lado del otro.
+%   En cada panel: el 8 con sus conos, el coche, su estela y, al terminar, su tiempo.
+%   Borde rojo = el coche pisa fuera del carril.
+%     cada    = pasos de la simulación que se saltan entre fotogramas (más = más rápido)
+%     archivo = '' (no se guarda), 'algo.gif' o 'algo.mp4'
+%     lento   = cámara lenta del vídeo (1 = tiempo real, 2 = la mitad de rápido...)
+    if nargin < 7, archivo = ''; end
+    if nargin < 8, lento = 1; end
+    nC = numel(E2);  tinta = [0.13 0.15 0.19];  rojo = [0.86 0.12 0.15];
+    fig = figure('Name','E2 · Animación del skidpad', 'Color','w', 'Position',[60 80 1500 560]);
     try, theme(fig,'light'); catch, end
-    ax = axes('Parent', fig);  dibujarSkidpad(ax, geom, pista);
-    nC = numel(E2);  forma = [1.4 0; -0.9 0.7; -0.9 -0.7];     % flecha del coche (exagerada) [m]
+    forma = [1.6 0; -1.0 0.8; -0.5 0; -1.0 -0.8];             % flecha del coche (exagerada) [m]
     for c = 1:nC
-        hT(c) = plot(ax, NaN, NaN, '-', 'Color', colores{c}, 'LineWidth', 1.4);
-        hC(c) = patch(ax, 'XData', NaN, 'YData', NaN, 'FaceColor', colores{c}, 'EdgeColor', 'k');
+        ax(c) = subplot(1, nC, c);
+        dibujarSkidpad(ax(c), geom, pista);
+        hT(c) = plot(ax(c), NaN, NaN, '-', 'Color', colores{c}, 'LineWidth', 2);
+        hC(c) = patch(ax(c), 'Vertices', forma, 'Faces', 1:4, 'FaceColor', colores{c}, 'EdgeColor', tinta);
+        hTit(c) = title(ax(c), nombres{c}, 'FontSize', 13, 'Color', tinta);
+        hDat(c) = text(ax(c), 0, -geom.R_out - 2.2, '', 'HorizontalAlignment', 'center', 'FontSize', 11, 'Color', tinta);
     end
-    legend(ax, hC, nombres, 'Location','southoutside', 'Orientation','horizontal');
+
+    % ----- Guardar (opcional) -----
+    dtSim = E2{1}.t(2) - E2{1}.t(1);
+    fps = 1/(cada*dtSim*lento);
+    [~, ~, ext] = fileparts(archivo);
+    if strcmpi(ext, '.mp4'), vid = VideoWriter(archivo, 'MPEG-4');  vid.FrameRate = fps;  open(vid); end
+
+    % ----- Bucle -----
     nMax = max(cellfun(@(h) numel(h.t), E2));
-    for k = 1:cada:nMax
+    for k = unique([1:cada:nMax, nMax])
         for c = 1:nC
             h = E2{c};  kk = min(k, numel(h.t));
-            ini = max(1, kk - 1500);                              % estela de los últimos 3 s
+            ini = max(1, kk - round(3/dtSim));                    % estela de los últimos 3 s
             set(hT(c), 'XData', h.X(ini:kk), 'YData', h.Y(ini:kk));
             R = [cos(h.psi(kk)) -sin(h.psi(kk)); sin(h.psi(kk)) cos(h.psi(kk))];
             q = (R*forma')';
-            borde = 'k';  if h.fuera(kk), borde = 'r'; end
-            set(hC(c), 'XData', h.X(kk) + q(:,1), 'YData', h.Y(kk) + q(:,2), 'EdgeColor', borde, ...
+            if h.fuera(kk), borde = rojo; else, borde = tinta; end
+            set(hC(c), 'Vertices', [h.X(kk) + q(:,1), h.Y(kk) + q(:,2)], 'EdgeColor', borde, ...
                 'LineWidth', 1 + 1.5*h.fuera(kk));
+            if kk == numel(h.t)
+                set(hTit(c), 'String', sprintf('%s · %.3f s', nombres{c}, h.tFinal));
+                set(hDat(c), 'String', sprintf('dcha %.3f s  ·  izda %.3f s', h.tDcha, h.tIzda));
+            else
+                set(hDat(c), 'String', sprintf('t = %.1f s', h.t(kk)));
+            end
         end
-        title(ax, sprintf('t = %.1f s', E2{1}.t(min(k, numel(E2{1}.t)))));
         drawnow;
+        if strcmpi(ext, '.mp4'), writeVideo(vid, getframe(fig)); else, guardarFotograma(fig, archivo, k == 1, fps); end
     end
+    if strcmpi(ext, '.mp4'), close(vid); end
 end
 
 function [centro, cono_izq, cono_der] = generarCircuito(ancho)
@@ -591,11 +753,15 @@ function hist = simularE3(p, ctrl, centro, ancho, nVueltas, dt, modelo, coche)
     hist.tTrackdrive = sum(hist.tVuelta);
 end
 
-function animarE3(centro, cono_izq, cono_der, E3, nombres, colores, coche, vueltasAnim, cada)
+function animarE3(centro, cono_izq, cono_der, E3, nombres, colores, coche, vueltasAnim, cada, archivo, lento)
 % ANIMARE3  Repite la carrera del E3 con los coches como flechas.
 %   Izquierda: el circuito. Arriba a la derecha: velocidad planificada y la de cada coche.
 %   Abajo a la derecha: el "salpicadero" de cada coche. Borde rojo = fuera de la pista.
 %     vueltasAnim = cuántas vueltas se animan;  cada = fotogramas que se saltan (más = más rápido)
+%     archivo = '' (no se guarda), 'algo.gif' o 'algo.mp4'
+%     lento   = cámara lenta del vídeo (1 = tiempo real, 2 = la mitad de rápido...)
+    if nargin < 10, archivo = ''; end
+    if nargin < 11, lento = 1; end
     p = coche.p;  nC = numel(E3);
     tinta = [0.13 0.15 0.19];  gris = [0.45 0.48 0.53];
     fig = figure('Name','E3 · Carrera', 'Color','w', 'Position',[40 40 1360 700]);
@@ -633,10 +799,16 @@ function animarE3(centro, cono_izq, cono_der, E3, nombres, colores, coche, vuelt
         hD(c) = text(axD, 0.06, y0-0.04, '', 'FontSize', 10, 'Color', gris, 'FontName', 'Courier');
     end
 
+    % ----- Guardar (opcional) -----
+    dtSim = E3{1}.t(2) - E3{1}.t(1);
+    fps = 1/(cada*dtSim*lento);
+    [~, ~, ext] = fileparts(archivo);
+    if strcmpi(ext, '.mp4'), vid = VideoWriter(archivo, 'MPEG-4');  vid.FrameRate = fps;  open(vid); end
+
     % ----- Bucle -----
     tFin = min(cellfun(@(h) sumaVueltas(h.tVuelta, vueltasAnim), E3));
     nMax = max(cellfun(@(h) find(h.t <= tFin, 1, 'last'), E3));
-    for k = 1:cada:nMax
+    for k = unique([1:cada:nMax, nMax])
         for c = 1:nC
             h = E3{c};  kk = min(k, numel(h.t));
             ini = max(1, kk - 80);                                   % estela de 4 s
@@ -650,7 +822,7 @@ function animarE3(centro, cono_izq, cono_der, E3, nombres, colores, coche, vuelt
             set(hV(c), 'XData', sP(h.s(kk)), 'YData', h.vx(kk)*3.6);
             txt = sprintf('%5.1f km/h  vuelta %d  salidas %d', h.vx(kk)*3.6, h.vuelta(kk), h.nSal(kk));
             if c == nC                                               % el coche con TV: volante y Mz
-                zk = [h.X(kk); h.Y(kk); h.psi(kk); h.vx(kk); 0; h.r(kk)];
+                zk = [h.X(kk); h.Y(kk); h.psi(kk); h.vx(kk); h.vy(kk); h.r(kk)];
                 Mz = coche.controlTV(zk, [0; h.delta(kk)], p);
                 if Mz > 5, lado = '-> empuja más la DCHA'; elseif Mz < -5, lado = '-> empuja más la IZDA'; else, lado = ''; end
                 txt = sprintf('%s\nvolante %+5.1f°   Mz %+4.0f N·m %s', txt, h.delta(kk)*180/pi, Mz, lado);
@@ -659,7 +831,9 @@ function animarE3(centro, cono_izq, cono_der, E3, nombres, colores, coche, vuelt
         end
         set(hTit, 'String', sprintf('t = %5.1f s', E3{1}.t(min(k, numel(E3{1}.t)))));
         drawnow;
+        if strcmpi(ext, '.mp4'), writeVideo(vid, getframe(fig)); else, guardarFotograma(fig, archivo, k == 1, fps); end
     end
+    if strcmpi(ext, '.mp4'), close(vid); end
 end
 
 function t = sumaVueltas(tV, n)
@@ -1048,6 +1222,270 @@ function animarCirculos(centro, cono_izq, cono_der, h, coche, nVueltas, cada, ar
     if strcmpi(ext, '.mp4'), close(vid); end
 end
 
+function [centro, borde_izq, borde_der, ancho] = generarNurburgring(archivo, ds)
+% GENERARNURBURGRING  Trazado real del Nürburgring (circuito GP, ~5,1 km) a partir del CSV
+%   de la base de datos de circuitos de la TU Múnich (TUMFTM/racetrack-database, LGPL-3.0;
+%   línea central sacada de OpenStreetMap y suavizada). Columnas del CSV:
+%   x [m], y [m], ancho a la derecha [m], ancho a la izquierda [m].
+%   Se remuestrea con una spline cerrada cada ds metros (0,5 m, como el E3) para que el planificador y el Pure
+%   Pursuit tengan puntos seguidos, como en el circuito del E3.
+%     entrada: archivo = 'Nuerburgring.csv' (en la misma carpeta que Simulaciones)
+%     salidas: centro = línea central [x y] (la TRAYECTORIA que se le da al coche)
+%              borde_izq, borde_der = bordes de la pista [x y]
+%              ancho = ancho más estrecho de la pista [m] (para el juez de salidas)
+    if nargin < 1, archivo = 'Nuerburgring.csv'; end
+    if nargin < 2, ds = 0.5; end                               % separación entre puntos [m]
+    try,   D = readmatrix(archivo, 'NumHeaderLines', 1);
+    catch, D = dlmread(archivo, ',', 1, 0);  end           % versiones antiguas / Octave
+    P = D(:,1:2);  wD = D(:,3);  wI = D(:,4);  n = size(P,1);
+
+    % Spline cerrada: se repiten los puntos 3 veces y se usa la vuelta del medio
+    Q = [P; P; P];  W = [wD wI; wD wI; wD wI];
+    d = [0; cumsum(hypot(diff(Q(:,1)), diff(Q(:,2))))];
+    nP = round((d(2*n+1) - d(n+1))/ds);                        % un punto cada ds metros
+    s = linspace(d(n+1), d(2*n+1), nP+1)';  s(end) = [];
+    centro = [spline(d, Q(:,1), s), spline(d, Q(:,2), s)];
+    wD = interp1(d, W(:,1), s);  wI = interp1(d, W(:,2), s);
+
+    % Bordes a cada lado (perpendicular a la trayectoria)
+    dx = gradient(centro(:,1));  dy = gradient(centro(:,2));  Ln = hypot(dx, dy);
+    nx = -dy./Ln;  ny = dx./Ln;
+    borde_izq = [centro(:,1) + wI.*nx, centro(:,2) + wI.*ny];
+    borde_der = [centro(:,1) - wD.*nx, centro(:,2) - wD.*ny];
+    ancho = 2*min(min(wD), min(wI));
+end
+
+function animar3D(centro, borde_izq, borde_der, H, nombres, colores, coche, iSigue, cada, archivo, lento, vista, tramo)
+% ANIMAR3D  La carrera en 3D con la cámara pegada a un coche, como en un videojuego.
+%   El circuito (asfalto, líneas blancas, pianos en las curvas, hierba y árboles) y los
+%   coches como monoplazas en 3D, con las ruedas delanteras girando con el volante.
+%   La cámara sigue al coche iSigue; los demás coches se ven si están cerca.
+%   Encima: velocidad, tiempo de vuelta, el Mz que pide el TV y un minimapa con todos.
+%   El circuito es plano: el modelo del coche no tiene subidas ni bajadas.
+%     H       = historiales de simularE3 (uno por coche);  iSigue = coche que sigue la cámara
+%     cada    = fotogramas del historial que se saltan (1 = todos, cada 0,05 s)
+%     archivo = '' (no se guarda), 'algo.gif' o 'algo.mp4'
+%     lento   = cámara lenta del vídeo (1 = tiempo real, 2 = la mitad de rápido...)
+%     vista   = 'persecucion' (detrás y por encima del coche) o 'cenital' (desde arriba,
+%               girando con el coche, como los GTA clásicos)
+%     tramo   = [t0 t1] trozo de la carrera que se anima [s] ([] = entera)
+    if nargin < 10, archivo = ''; end
+    if nargin < 11 || isempty(lento), lento = 1; end
+    if nargin < 12 || isempty(vista), vista = 'persecucion'; end
+    if nargin < 13, tramo = []; end
+    p = coche.p;  nC = numel(H);  N = size(centro,1);
+    asfalto = [0.30 0.31 0.33];  hierba = [0.33 0.52 0.22];  cielo = [0.55 0.75 0.95];
+    rojo = [0.86 0.12 0.15];  blanco = [0.97 0.97 0.97];
+
+    fig = figure('Name','Carrera en 3D', 'Color', cielo, 'Position', [40 40 1280 720], 'Renderer', 'opengl');
+    ax = axes('Parent', fig, 'Position', [0 0 1 1], 'Color', 'none');  hold(ax, 'on');
+    axis(ax, 'off');
+
+    % ----- Escenario -----
+    lim = [min([borde_izq; borde_der]) - 160; max([borde_izq; borde_der]) + 160];
+    patch(ax, 'Vertices', [lim(1,1) lim(1,2) -0.05; lim(2,1) lim(1,2) -0.05; lim(2,1) lim(2,2) -0.05; lim(1,1) lim(2,2) -0.05], ...
+        'Faces', 1:4, 'FaceColor', hierba, 'EdgeColor', 'none', 'FaceLighting', 'none');
+    % asfalto: un cuadrilátero entre cada dos secciones de la pista
+    V = [borde_izq zeros(N,1); borde_der zeros(N,1)];
+    i1 = (1:N)';  i2 = mod(i1, N) + 1;
+    patch(ax, 'Vertices', V, 'Faces', [i1 i2 N+i2 N+i1], 'FaceColor', asfalto, 'EdgeColor', 'none', 'FaceLighting', 'none');
+    % líneas blancas de los bordes
+    plot3(ax, borde_izq([1:N 1],1), borde_izq([1:N 1],2), 0.02*ones(N+1,1), '-', 'Color', blanco, 'LineWidth', 2);
+    plot3(ax, borde_der([1:N 1],1), borde_der([1:N 1],2), 0.02*ones(N+1,1), '-', 'Color', blanco, 'LineWidth', 2);
+    % pianos rojos y blancos en las curvas (radio < 80 m), por fuera de los dos bordes
+    R = H{1}.plan.R;  enCurva = find(R < 80);
+    [Vk, Fk, Ck] = esc3D_pianos(centro, borde_izq, borde_der, enCurva, rojo, blanco);
+    if ~isempty(Fk)
+        patch(ax, 'Vertices', Vk, 'Faces', Fk, 'FaceVertexCData', Ck, 'FaceColor', 'flat', 'EdgeColor', 'none', 'FaceLighting', 'none');
+    end
+    % línea de meta a cuadros
+    [Vm, Fm, Cm] = esc3D_meta(borde_izq(1,:), borde_der(1,:), centro(2,:) - centro(1,:));
+    patch(ax, 'Vertices', Vm, 'Faces', Fm, 'FaceVertexCData', Cm, 'FaceColor', 'flat', 'EdgeColor', 'none', 'FaceLighting', 'none');
+    % árboles alrededor (conos verdes), sin pisar la pista
+    [Va, Fa, Ca] = esc3D_arboles(centro, borde_izq, borde_der);
+    patch(ax, 'Vertices', Va, 'Faces', Fa, 'FaceVertexCData', Ca, 'FaceColor', 'flat', 'EdgeColor', 'none');
+
+    % ----- Coches -----
+    [Vc, Fc, Cc, ruedaDel] = esc3D_coche(p);
+    for c = 1:nC
+        Cc_c = Cc;  esCuerpo = all(Cc == -1, 2);
+        Cc_c(esCuerpo, :) = repmat(colores{c}, sum(esCuerpo), 1);
+        hCoche(c) = patch(ax, 'Vertices', Vc, 'Faces', Fc, 'FaceVertexCData', Cc_c, 'FaceColor', 'flat', ...
+            'EdgeColor', 'none', 'FaceLighting', 'flat');
+    end
+    light(ax, 'Position', [0.4 0.3 1], 'Style', 'infinite');
+    try, material(ax, 'dull'); catch, end
+
+    % ----- Cámara -----
+    if strcmpi(vista, 'cenital'), va = 45; else, va = 50; end
+    set(ax, 'CameraPosition', [centro(1,:) 30], 'CameraTarget', [centro(1,:) 0], 'CameraViewAngle', va, ...
+        'CameraUpVector', [0 0 1], 'Projection', 'perspective');
+    set(ax, 'XLim', lim(:,1)', 'YLim', lim(:,2)', 'ZLim', [-1 80], 'DataAspectRatio', [1 1 1]);
+
+    % ----- Marcador (encima de todo) -----
+    hud = axes('Parent', fig, 'Position', [0 0 1 1], 'XLim', [0 1], 'YLim', [0 1], 'Visible', 'off');  hold(hud, 'on');
+    patch(hud, 'Vertices', [0.015 0.03; 0.40 0.03; 0.40 0.22; 0.015 0.22], 'Faces', 1:4, ...
+        'FaceColor', [0.05 0.07 0.12], 'FaceAlpha', 0.65, 'EdgeColor', 'none');
+    hVel = text(hud, 0.03, 0.155, '', 'FontSize', 34, 'FontWeight', 'bold', 'Color', 'w');
+    text(hud, 0.03, 0.075, nombres{iSigue}, 'FontSize', 13, 'Color', colores{iSigue}, 'FontWeight', 'bold');
+    hMz  = text(hud, 0.22, 0.14, '', 'FontSize', 13, 'Color', 'w');
+    patch(hud, 'Vertices', [0.015 0.86; 0.40 0.86; 0.40 0.975; 0.015 0.975], 'Faces', 1:4, ...
+        'FaceColor', [0.05 0.07 0.12], 'FaceAlpha', 0.65, 'EdgeColor', 'none');
+    hTie = text(hud, 0.03, 0.935, '', 'FontSize', 20, 'FontWeight', 'bold', 'Color', 'w');
+    hVue = text(hud, 0.03, 0.885, '', 'FontSize', 12, 'Color', [0.85 0.88 0.95]);
+    % minimapa
+    mapa = axes('Parent', fig, 'Position', [0.79 0.62 0.2 0.36], 'Color', 'none');  hold(mapa, 'on');
+    plot(mapa, centro([1:N 1],1), centro([1:N 1],2), '-', 'Color', [0.05 0.07 0.12], 'LineWidth', 6);
+    plot(mapa, centro([1:N 1],1), centro([1:N 1],2), '-', 'Color', [0.92 0.92 0.92], 'LineWidth', 2.5);
+    for c = 1:nC
+        hPun(c) = plot(mapa, NaN, NaN, 'o', 'MarkerSize', 8 + 3*(c == iSigue), 'MarkerFaceColor', colores{c}, 'MarkerEdgeColor', 'k');
+    end
+    axis(mapa, 'equal');  axis(mapa, 'off');
+
+    % ----- Fotogramas -----
+    h0 = H{iSigue};  dtH = h0.t(2) - h0.t(1);
+    if isempty(tramo), tramo = [0 h0.t(end)]; end
+    ks = find(h0.t >= tramo(1) & h0.t <= tramo(2));  ks = ks(1:cada:end);
+    fps = 1/(cada*dtH*lento);
+    [~, ~, ext] = fileparts(archivo);
+    if strcmpi(ext, '.mp4'), vid = VideoWriter(archivo, 'MPEG-4');  vid.FrameRate = fps;  vid.Quality = 95;  open(vid); end
+    conTV = ~isempty(strfind(nombres{iSigue}, 'TV'));
+    psiC = h0.psi(ks(1));
+
+    for n = 1:numel(ks)
+        k = ks(n);  t = h0.t(k);
+        for c = 1:nC
+            h = H{c};  kk = find(h.t <= t, 1, 'last');  if isempty(kk), kk = 1; end
+            V = Vc;
+            d = h.delta(kk);  Rd = [cos(d) -sin(d); sin(d) cos(d)];          % ruedas delanteras giradas
+            for w = 1:2
+                idx = ruedaDel{w};  c0 = mean(V(idx,1:2), 1);
+                V(idx,1:2) = (V(idx,1:2) - c0)*Rd' + c0;
+            end
+            ps = h.psi(kk);  Rz = [cos(ps) -sin(ps); sin(ps) cos(ps)];
+            V(:,1:2) = V(:,1:2)*Rz' + [h.X(kk) h.Y(kk)];
+            set(hCoche(c), 'Vertices', V);
+            set(hPun(c), 'XData', h.X(kk), 'YData', h.Y(kk));
+        end
+
+        % cámara: sigue al coche con un pequeño retraso en el giro (más suave)
+        X = h0.X(k);  Y = h0.Y(k);  ps = h0.psi(k);
+        psiC = psiC + atan2(sin(ps - psiC), cos(ps - psiC))*(1 - exp(-cada*dtH/0.25));
+        f = [cos(psiC) sin(psiC) 0];
+        if strcmpi(vista, 'cenital')
+            set(ax, 'CameraPosition', [X Y 38], 'CameraTarget', [X Y 0], 'CameraUpVector', f);
+        else
+            set(ax, 'CameraPosition', [X Y 0] - 6.5*f + [0 0 3.4], 'CameraTarget', [X Y 0] + 5*f + [0 0 0.3]);
+        end
+
+        % marcador
+        set(hVel, 'String', sprintf('%3.0f km/h', h0.vx(k)*3.6));
+        set(hTie, 'String', sprintf('%d:%05.2f', floor(t/60), mod(t, 60)));
+        set(hVue, 'String', sprintf('Nürburgring GP · vuelta %d · %.1f km', h0.vuelta(k), h0.s(k)*sum(h0.plan.ds)/N/1000));
+        if conTV
+            zk = [X; Y; ps; h0.vx(k); h0.vy(k); h0.r(k)];
+            Mz = coche.controlTV(zk, [0; h0.delta(k)], p);
+            if Mz > 5, lado = 'empuja más la derecha'; elseif Mz < -5, lado = 'empuja más la izquierda'; else, lado = 'no pide nada'; end
+            set(hMz, 'String', sprintf('TV  M_z = %+4.0f N·m\n%s', Mz, lado));
+        end
+        drawnow;
+        if strcmpi(ext, '.mp4'), writeVideo(vid, getframe(fig)); else, guardarFotograma(fig, archivo, n == 1, fps); end
+    end
+    if strcmpi(ext, '.mp4'), close(vid); end
+end
+
+% ===================== Piezas del escenario =====================
+
+function [V, F, C] = esc3D_pianos(centro, bI, bD, idx, rojo, blanco)
+% Pianos de 1,2 m por fuera de los dos bordes en los puntos de curva, rojo y blanco alternos
+    N = size(centro,1);  V = [];  F = [];  C = [];
+    for lado = 1:2
+        if lado == 1, B = bI; else, B = bD; end
+        u = B - centro;  u = u./hypot(u(:,1), u(:,2));          % hacia fuera
+        for i = idx(:)'
+            j = mod(i, N) + 1;
+            q = [B(i,:); B(j,:); B(j,:) + 1.2*u(j,:); B(i,:) + 1.2*u(i,:)];
+            n0 = size(V,1);
+            V = [V; q 0.01*ones(4,1)];  F = [F; n0 + (1:4)];
+            if mod(i, 2), C = [C; rojo]; else, C = [C; blanco]; end
+        end
+    end
+end
+
+function [V, F, C] = esc3D_meta(pI, pD, dir)
+% Línea de meta a cuadros blancos y negros, de borde a borde
+    n = 10;  dir = dir/norm(dir)*0.8;  V = [];  F = [];  C = [];
+    for fila = 0:1
+        for i = 0:n-1
+            a = pI + (pD - pI)*i/n + dir*fila;  b = pI + (pD - pI)*(i+1)/n + dir*fila;
+            q = [a; b; b + dir; a + dir];
+            n0 = size(V,1);  V = [V; q 0.015*ones(4,1)];  F = [F; n0 + (1:4)];
+            if mod(i + fila, 2), C = [C; 0.05 0.05 0.05]; else, C = [C; 0.97 0.97 0.97]; end
+        end
+    end
+end
+
+function [V, F, C] = esc3D_arboles(centro, bI, bD)
+% Árboles como conos verdes, entre 8 y 45 m fuera de la pista (siempre los mismos)
+    try, rng(3); catch, rand('seed', 3); end
+    N = size(centro,1);  nA = 700;  V = [];  F = [];  C = [];
+    bordes = [bI(1:4:end,:); bD(1:4:end,:)];
+    for a = 1:nA
+        i = randi(N);
+        if rand < 0.5, B = bI(i,:); else, B = bD(i,:); end
+        u = B - centro(i,:);  u = u/norm(u);
+        pos = B + (8 + 37*rand)*u;
+        if min(hypot(bordes(:,1) - pos(1), bordes(:,2) - pos(2))) < 6, continue; end   % no encima de otra parte
+        r = 1.6 + 1.2*rand;  alto = 6 + 6*rand;
+        ang = (0:5)'*pi/3;
+        n0 = size(V,1);
+        V = [V; pos(1) pos(2) alto; pos(1) + r*cos(ang), pos(2) + r*sin(ang), 1.2*ones(6,1)];
+        F = [F; n0 + [ones(6,1), (2:7)', [3:7 2]']];
+        verde = [0.10 0.30 0.12] + 0.08*rand;
+        C = [C; repmat(verde, 6, 1)];
+    end
+end
+
+function [V, F, C, ruedaDel] = esc3D_coche(p)
+% Monoplaza FSD con cajas: chasis, morro, pontones, alerones, piloto y 4 ruedas.
+%   Ejes: x hacia delante desde el CG, y a la izquierda, z hacia arriba [m].
+%   El color -1 marca las piezas que se pintan del color de cada coche.
+    ld = p.ld;  lt = p.lt;  tw = p.distruedas;  rR = 0.25;  aR = 0.22;
+    piezas = { ...
+        % [x0 x1 y0 y1 z0 z1]                         color
+        [-lt-0.25  ld+0.10  -0.28  0.28  0.10  0.48],  -1*[1 1 1];        % chasis
+        [ ld+0.10  ld+0.75  -0.16  0.16  0.12  0.36],  -1*[1 1 1];        % morro
+        [-0.55     0.45     -0.62 -0.28  0.10  0.40],  -1*[1 1 1];        % pontón dcho.
+        [-0.55     0.45      0.28  0.62  0.10  0.40],  -1*[1 1 1];        % pontón izdo.
+        [ ld+0.45  ld+0.85  -0.75  0.75  0.04  0.10],  [0.08 0.08 0.10];  % alerón delantero
+        [-lt-0.55 -lt-0.15  -0.55  0.55  0.88  1.02],  [0.08 0.08 0.10];  % alerón trasero
+        [-lt-0.40 -lt-0.30  -0.40 -0.34  0.40  0.88],  [0.08 0.08 0.10];  % soporte
+        [-lt-0.40 -lt-0.30   0.34  0.40  0.40  0.88],  [0.08 0.08 0.10];  % soporte
+        [-0.35    -0.10     -0.13  0.13  0.48  0.72],  [0.95 0.95 0.95];  % casco
+        [-0.60    -0.50     -0.25  0.25  0.48  0.80],  [0.12 0.12 0.14]}; % arco
+    ruedas = [ld tw/2; ld -tw/2; -lt tw/2; -lt -tw/2];
+    V = [];  F = [];  C = [];  ruedaDel = cell(1,2);
+    for i = 1:size(piezas,1)
+        [V, F, C] = esc3D_caja(V, F, C, piezas{i,1}, piezas{i,2});
+    end
+    for w = 1:4
+        n0 = size(V,1);
+        b = [ruedas(w,1)-rR ruedas(w,1)+rR ruedas(w,2)-aR/2 ruedas(w,2)+aR/2 0 2*rR];
+        [V, F, C] = esc3D_caja(V, F, C, b, [0.04 0.04 0.05]);
+        if w <= 2, ruedaDel{w} = n0 + (1:8); end
+    end
+end
+
+function [V, F, C] = esc3D_caja(V, F, C, b, col)
+% Añade una caja [x0 x1 y0 y1 z0 z1] con 6 caras del color col
+    [x, y, z] = ndgrid(b(1:2), b(3:4), b(5:6));
+    n0 = size(V,1);
+    V = [V; x(:) y(:) z(:)];
+    caras = [1 2 4 3; 5 6 8 7; 1 2 6 5; 3 4 8 7; 1 3 7 5; 2 4 8 6];
+    F = [F; n0 + caras];
+    C = [C; repmat(col, 6, 1)];
+end
+
 function hist = simularE4(z0, p, esc, dt, modelo, coche)
 % SIMULARE4  Seguimiento de un líder con ACC (P3), con el modelo que elijamos.
     N = round(esc.Tmax/dt);  z = z0;
@@ -1166,4 +1604,17 @@ function hist = simularE4b(p, ctrl, centro, obst, dt, tipo, coche)
     end
     f = 1:k_fin;
     for c = {'t','X','Y','vx','Xh','Yh','d_obs','stop','Mz'}, hist.(c{1}) = hist.(c{1})(f); end
+end
+
+function guardarFotograma(fig, archivo, primero, fps)
+% GUARDARFOTOGRAMA  Añade la figura como fotograma a un .gif (si archivo acaba en .gif).
+%   Lo usan las animaciones de las pruebas. El .mp4 lo escribe cada animación con VideoWriter.
+    [~, ~, ext] = fileparts(archivo);
+    if ~strcmpi(ext, '.gif'), return; end
+    [img, mapa] = rgb2ind(frame2im(getframe(fig)), 128);
+    if primero
+        imwrite(img, mapa, archivo, 'gif', 'LoopCount', Inf, 'DelayTime', 1/fps);
+    else
+        imwrite(img, mapa, archivo, 'gif', 'WriteMode', 'append', 'DelayTime', 1/fps);
+    end
 end
