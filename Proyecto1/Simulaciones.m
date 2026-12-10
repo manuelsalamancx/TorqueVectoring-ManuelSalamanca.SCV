@@ -155,7 +155,7 @@ animarE3(centro, cono_izq, cono_der, E3, nombres, colores, coche, 2, 2);
 %% 5c · E3 · Carrera entre distintos Kr (vectorización de par)
 % Mismo coche y mismo plan en el circuito del E3; solo cambia la ganancia Kr del TV.
 % Kr = 0 es el coche sin vectorización (el 4 ruedas).
-Krs       = [0 5000 7500 10000 15000 20000 30000 40000 50000];
+Krs       = [0 500 1000 2000 5000 7500 10000 15000 20000 30000 40000 50000 80000];
 vueltasKr = 2;
 nK = numel(Krs);
 colKr = cell(1, nK);  colKr{1} = [0.55 0.58 0.65];              % sin TV en gris
@@ -182,9 +182,23 @@ plot(Krs(iMin), tMin, 'p', 'MarkerSize', 16, 'MarkerFaceColor', [0.10 0.55 0.30]
 xlabel('K_r [N·m/(rad/s)]');  ylabel(sprintf('tiempo de %d vueltas [s]', vueltasKr));
 title(sprintf('Mejor: K_r = %d (%.2f s) · sin TV: %.2f s y %d salidas', Krs(iMin), tMin, tKr(1), EKr{1}.salidas));
 
-% --- Animación: marcador con el Mz de cada coche y el instante exacto en que cruza la meta ---
+% --- Animación de la carrera con unos pocos (con todos no se ve nada) ---
+% Marcador con el Mz de cada coche y el instante exacto en que cruza la meta.
 % Último argumento: nombre de un .gif para guardarla (por ejemplo 'carrera_kr.gif'); '' = no se guarda.
-animarKr(centro, cono_izq, cono_der, EKr, nomKr, colKr, Krs, coche, vueltasKr, 4, '');
+ver = ismember(Krs, [0 500 5000 50000]);
+animarKr(centro, cono_izq, cono_der, EKr(ver), nomKr(ver), colKr(ver), Krs(ver), coche, vueltasKr, 4, '');
+
+%% 5d · E3 · Momento pedido por el TV en una vuelta
+% Una vuelta del coche con TV (el de la sección 5, con el Kr de Coche.m) y el momento Mz que pide.
+% Último argumento: '' = solo se ve;  'mz_vuelta.gif' = guarda un gif;  'mz_vuelta.mp4' = guarda un vídeo.
+animarMz(centro, cono_izq, cono_der, E3{3}, coche, 1, 3, '');
+
+%% 5e · Subviraje: neutro, subvirador y con TV en la misma curva
+% Lo mismo que la diapositiva del coche subvirador, pero simulado con mi modelo de 4 ruedas:
+% tres coches en la misma curva, con el MISMO volante (Ackermann para R) y la MISMA velocidad.
+%   neutro (misma rigidez y agarre delante y detrás) · el nuestro (subvirador) · el nuestro con TV
+% Argumentos: velocidad [m/s], radio [m], duración [s], fotogramas que se saltan, '' / 'subviraje.gif' / 'subviraje.mp4'
+demoSubviraje(coche, 12, 20, 5, 10, '');
 
 %% 6 · E4a · ACC, seguimiento del líder (P3)
 esc.lead_X0 = 30;   % posición inicial del líder [m]
@@ -735,6 +749,208 @@ function animarKr(centro, cono_izq, cono_der, EKr, nombres, colores, Krs, coche,
     for i = 1:nC
         c = orden(i);
         fprintf('   %dº  %-16s %7.2f s   (+%.2f s)   salidas %d\n', i, nombres{c}, tMeta(c), tMeta(c) - tMeta(orden(1)), EKr{c}.salidas);
+    end
+end
+
+function animarMz(centro, cono_izq, cono_der, h, coche, nVueltas, cada, archivo)
+% ANIMARMZ  Una vuelta del coche con TV enseñando el momento Mz que pide en cada instante.
+%   ORIGEN: propio
+%   Izquierda: el circuito y el coche con su estela.
+%   Derecha, arriba: el coche visto desde arriba con una flecha en cada rueda
+%   (más larga en el lado que empuja más) y el valor de Mz.
+%   Derecha, abajo: la gráfica de Mz frente al tiempo, que se va dibujando.
+%     h        = historial de simularE3 del coche con TV
+%     nVueltas = vueltas que se animan;  cada = fotogramas que se saltan (más = más rápido)
+%     archivo  = '' (no se guarda), 'algo.gif' o 'algo.mp4'
+    p = coche.p;
+    tinta = [0.13 0.15 0.19];  gris = [0.45 0.48 0.53];
+    naranja = [1.00 0.42 0.21];  cian = [0.15 0.65 0.90];
+
+    % ----- Mz en cada instante (el mismo cálculo que hace controlTV) -----
+    tV = h.tVuelta(1:min(nVueltas, numel(h.tVuelta)));  tFin = sum(tV(~isnan(tV)));
+    kFin = find(h.t <= tFin, 1, 'last');
+    Mz = zeros(1, kFin);
+    for k = 1:kFin
+        zk = [h.X(k); h.Y(k); h.psi(k); h.vx(k); 0; h.r(k)];
+        Mz(k) = coche.controlTV(zk, [0; h.delta(k)], p);
+    end
+
+    fig = figure('Name','TV · Momento pedido en una vuelta', 'Color','w', 'Position',[40 40 1360 640]);
+    try, theme(fig,'light'); catch, end
+
+    % ----- Circuito -----
+    axP = axes('Parent', fig, 'Position', [0.03 0.08 0.56 0.84]);
+    dibujarCircuito(axP, centro, cono_izq, cono_der);
+    hEst = plot(axP, NaN, NaN, '-', 'Color', naranja, 'LineWidth', 2.5);
+    forma = [2.4 0; -1.5 1.1; -0.8 0; -1.5 -1.1];
+    hCoche = patch(axP, 'XData', NaN, 'YData', NaN, 'FaceColor', [0.16 0.29 0.72], 'EdgeColor', tinta);
+    hTit = title(axP, '', 'FontSize', 13, 'Color', tinta);
+
+    % ----- Coche visto desde arriba (morro hacia arriba) -----
+    axC = axes('Parent', fig, 'Position', [0.62 0.52 0.16 0.42]);  hold(axC, 'on');  axis(axC, 'equal', 'off');
+    xlim(axC, [-2 2]);  ylim(axC, [-1.4 2.0]);
+    rectangle('Parent', axC, 'Position', [-0.3 -1.0 0.6 2.0], 'Curvature', 0.4, 'FaceColor', [0.16 0.29 0.72], 'EdgeColor', tinta);
+    ruedas = [-0.6 0.7; 0.6 0.7; -0.6 -0.7; 0.6 -0.7];            % [x y] de DI, DD, TI, TD
+    for w = 1:4
+        rectangle('Parent', axC, 'Position', [ruedas(w,1)-0.12 ruedas(w,2)-0.3 0.24 0.6], 'FaceColor', [0.1 0.1 0.12], 'EdgeColor', 'none');
+        hF(w) = quiver(axC, ruedas(w,1) + 0.4*sign(ruedas(w,1)), ruedas(w,2) - 0.3, 0, 0.6, 0, ...
+            'LineWidth', 3, 'MaxHeadSize', 0.5, 'Color', gris);
+    end
+    hArco  = plot(axC, NaN, NaN, '-', 'Color', tinta, 'LineWidth', 2);
+    hPunta = plot(axC, NaN, NaN, 'o', 'MarkerFaceColor', tinta, 'MarkerEdgeColor', tinta, 'MarkerSize', 7);   % punta del giro
+
+    axT = axes('Parent', fig, 'Position', [0.79 0.52 0.20 0.42]);  axis(axT, 'off');  xlim(axT, [0 1]);  ylim(axT, [0 1]);
+    hMz   = text(axT, 0, 0.80, '', 'FontSize', 26, 'FontWeight', 'bold', 'Color', naranja);
+    hLado = text(axT, 0, 0.60, '', 'FontSize', 12, 'Color', tinta);
+    hDat  = text(axT, 0, 0.30, '', 'FontSize', 11, 'Color', gris, 'FontName', 'Courier');
+
+    % ----- Mz frente al tiempo -----
+    axM = axes('Parent', fig, 'Position', [0.64 0.09 0.34 0.33]);  hold(axM, 'on');  grid(axM, 'on');
+    plot(axM, [0 tFin], [ p.Mz_max  p.Mz_max], '--', 'Color', gris);
+    plot(axM, [0 tFin], [-p.Mz_max -p.Mz_max], '--', 'Color', gris);
+    hCurva = plot(axM, NaN, NaN, '-', 'Color', naranja, 'LineWidth', 1.6);
+    hPunto = plot(axM, NaN, NaN, 'o', 'MarkerFaceColor', naranja, 'MarkerEdgeColor', 'w', 'MarkerSize', 8);
+    xlim(axM, [0 tFin]);  ylim(axM, 1.15*p.Mz_max*[-1 1]);
+    xlabel(axM, 't [s]');  ylabel(axM, 'M_z [N·m]');  title(axM, 'Momento pedido durante la vuelta', 'Color', tinta);
+
+    % ----- Guardar (opcional) -----
+    [~, ~, ext] = fileparts(archivo);
+    if strcmpi(ext, '.mp4')
+        vid = VideoWriter(archivo, 'MPEG-4');  vid.FrameRate = 15;  open(vid);
+    end
+
+    % ----- Bucle -----
+    for k = unique([1:cada:kFin, kFin])
+        ini = max(1, k - 60);
+        set(hEst, 'XData', h.X(ini:k), 'YData', h.Y(ini:k));
+        R = [cos(h.psi(k)) -sin(h.psi(k)); sin(h.psi(k)) cos(h.psi(k))];
+        q = (R*forma')';
+        set(hCoche, 'XData', h.X(k) + q(:,1), 'YData', h.Y(k) + q(:,2));
+
+        % flechas: el mismo reparto que pasoDinamico4R (+ derecha / - izquierda si Mz > 0)
+        m  = Mz(k);  dF = 0.5*m/p.Mz_max;                    % cuánto se alarga o acorta cada flecha
+        Lw = 0.6 + dF*[-1 1 -1 1];                           % [DI DD TI TD]
+        for w = 1:4
+            if Lw(w) > 0.6 + 0.02, c = naranja; elseif Lw(w) < 0.6 - 0.02, c = cian; else, c = gris; end
+            set(hF(w), 'VData', max(Lw(w), 0.08), 'Color', c);
+        end
+        if abs(m) > 5                                         % flecha curva del giro que provoca Mz
+            a = linspace(20, 160, 25)*pi/180;  if m < 0, a = fliplr(a); end     % Mz > 0: gira a la izquierda
+            set(hArco, 'XData', 1.5*cos(a), 'YData', 1.5*sin(a) + 0.2);
+            set(hPunta, 'XData', 1.5*cos(a(end)), 'YData', 1.5*sin(a(end)) + 0.2);
+        else
+            set(hArco, 'XData', NaN, 'YData', NaN);  set(hPunta, 'XData', NaN, 'YData', NaN);
+        end
+
+        set(hMz, 'String', sprintf('%+.0f N·m', m));
+        if m > 5,  lado = 'empuja más la DERECHA'; elseif m < -5, lado = 'empuja más la IZQUIERDA'; else, lado = 'no pide nada'; end
+        set(hLado, 'String', lado);
+        set(hDat, 'String', sprintf('%5.1f km/h\nvolante %+5.1f°\nt = %5.1f s', h.vx(k)*3.6, h.delta(k)*180/pi, h.t(k)));
+        set(hCurva, 'XData', h.t(1:k), 'YData', Mz(1:k));
+        set(hPunto, 'XData', h.t(k), 'YData', m);
+        set(hTit, 'String', sprintf('K_r = %d  ·  t = %5.1f s', p.Kr, h.t(k)));
+        drawnow;
+
+        if strcmpi(ext, '.gif')
+            [img, mapa] = rgb2ind(frame2im(getframe(fig)), 128);
+            if k == 1
+                imwrite(img, mapa, archivo, 'gif', 'LoopCount', Inf, 'DelayTime', 1/15);
+            else
+                imwrite(img, mapa, archivo, 'gif', 'WriteMode', 'append', 'DelayTime', 1/15);
+            end
+        elseif strcmpi(ext, '.mp4')
+            writeVideo(vid, getframe(fig));
+        end
+    end
+    if strcmpi(ext, '.mp4'), close(vid); end
+end
+
+function demoSubviraje(coche, v, R, T, cada, archivo)
+% DEMOSUBVIRAJE  Tres coches en la misma curva con el MISMO volante y la MISMA velocidad:
+%   ORIGEN: propio
+%     1) un coche neutro (misma rigidez y agarre delante y detrás), sin TV
+%     2) nuestro coche (subvirador), sin TV
+%     3) nuestro coche con vectorización de par (TV)
+%   El volante se fija con Ackermann para una curva de radio R:  delta = atan(L/R).
+%   El neutro sigue la curva; el subvirador se abre; el TV la corrige con Mz.
+%     v = velocidad [m/s],  R = radio de la curva [m],  T = duración [s]
+%     cada = fotogramas que se saltan;  archivo = '' / 'algo.gif' / 'algo.mp4'
+    p  = coche.p;  ctrl = coche.ctrl;  dt = 0.002;  N = round(T/dt);
+    L  = p.ld + p.lt;  delta = atan(L/R);                     % volante fijo (Ackermann)
+
+    pN = p;  pN.Cad = p.Cat;  pN.mu_d = p.mu_t;               % coche neutro
+    casos = {pN, coche.modelo4R, 'Coche neutro'; ...
+             p,  coche.modelo4R, 'Nuestro coche (subvirador)'; ...
+             p,  coche.modeloTV, 'Subvirador + TV'};
+    cols  = {[0.15 0.55 0.85], [0.86 0.20 0.30], [1.00 0.42 0.21]};
+
+    % ----- Simulación de los tres (arrancan ya a velocidad v, en el inicio de la curva) -----
+    S = cell(1,3);
+    for c = 1:3
+        pc = casos{c,1};  modelo = casos{c,2};
+        z = [0; -R; 0; v; 0; v/R];  e_int = 0;                % en (0,-R) mirando hacia +X
+        Hs = zeros(N, 7);
+        for k = 1:N
+            [Fx, e_int] = coche.controlPI(v, 0, z(4), e_int, dt, ctrl, pc);   % mantiene la velocidad
+            Mz = 0;
+            if c == 3, Mz = coche.controlTV(z, [Fx; delta], pc); end
+            z = modelo(z, [Fx; delta], pc, dt);
+            Hs(k,:) = [k*dt, z(1), z(2), z(3), z(4), z(6), Mz];
+        end
+        S{c} = Hs;
+    end
+
+    % ----- Figura: los tres en la misma pantalla -----
+    fig = figure('Name','Subviraje: neutro, subvirador y con TV', 'Color','w', 'Position',[40 80 1400 520]);
+    try, theme(fig,'light'); catch, end
+    th = linspace(-pi/2, pi/2, 200);                          % media vuelta de la curva ideal
+    forma = [2.0 0; -1.2 0.9; -0.6 0; -1.2 -0.9];
+    lim = [-12, R+8, -R-6, R+6];
+    for c = 1:3
+        ax(c) = subplot(1,3,c);  hold(ax(c),'on');  axis(ax(c),'equal');  axis(ax(c), lim);  box(ax(c),'on');
+        fill(ax(c), [ (R+3)*cos(th), fliplr((R-3)*cos(th)) ], [ (R+3)*sin(th), fliplr((R-3)*sin(th)) ], ...
+            [0.92 0.93 0.95], 'EdgeColor', 'none');           % carril de 6 m
+        plot(ax(c), R*cos(th), R*sin(th), '--', 'Color', [0.35 0.40 0.48], 'LineWidth', 1.2);   % línea ideal
+        hTr(c) = plot(ax(c), NaN, NaN, '-', 'Color', cols{c}, 'LineWidth', 2.5);
+        hCa(c) = patch(ax(c), NaN, NaN, cols{c}, 'EdgeColor', 'k');
+        hTx(c) = text(ax(c), lim(1)+2, lim(4)-3, '', 'FontSize', 11, 'VerticalAlignment', 'top', 'FontName', 'Courier');
+        title(ax(c), casos{c,3}, 'FontSize', 13, 'Color', cols{c});
+        set(ax(c), 'XTick', [], 'YTick', []);
+    end
+    try, sgtitle(fig, sprintf('Mismo volante (%.1f°) y misma velocidad (%.0f km/h) en una curva de R = %.0f m', ...
+        delta*180/pi, v*3.6, R), 'FontWeight', 'bold'); catch, end
+
+    [~, ~, ext] = fileparts(archivo);
+    if strcmpi(ext, '.mp4'), vid = VideoWriter(archivo, 'MPEG-4');  vid.FrameRate = 20;  open(vid); end
+
+    for k = unique([1:cada:N, N])
+        for c = 1:3
+            Hs = S{c};
+            set(hTr(c), 'XData', Hs(1:k,2), 'YData', Hs(1:k,3));
+            Rm = [cos(Hs(k,4)) -sin(Hs(k,4)); sin(Hs(k,4)) cos(Hs(k,4))];
+            q = (Rm*forma')';
+            set(hCa(c), 'XData', Hs(k,2) + q(:,1), 'YData', Hs(k,3) + q(:,2));
+            Rreal = Hs(k,5)/max(abs(Hs(k,6)), 1e-3);          % radio que hace: v / r
+            dist  = hypot(Hs(k,2), Hs(k,3)) - R;              % cuánto se ha abierto respecto a la línea
+            txt = sprintf('radio %5.1f m\nfuera  %+5.2f m', Rreal, dist);
+            if c == 3, txt = sprintf('%s\nMz %+5.0f N·m', txt, Hs(k,7)); end
+            set(hTx(c), 'String', txt);
+        end
+        drawnow;
+        if strcmpi(ext, '.gif')
+            [img, mapa] = rgb2ind(frame2im(getframe(fig)), 128);
+            if k == 1, imwrite(img, mapa, archivo, 'gif', 'LoopCount', Inf, 'DelayTime', 1/20);
+            else,      imwrite(img, mapa, archivo, 'gif', 'WriteMode', 'append', 'DelayTime', 1/20); end
+        elseif strcmpi(ext, '.mp4')
+            writeVideo(vid, getframe(fig));
+        end
+    end
+    if strcmpi(ext, '.mp4'), close(vid); end
+
+    fprintf('\n   Subviraje · %.0f km/h, R = %.0f m, volante %.1f°\n', v*3.6, R, delta*180/pi);
+    for c = 1:3
+        Hs = S{c};  fprintf('   %-28s radio final %5.1f m · se abre %+5.2f m\n', casos{c,3}, ...
+            Hs(end,5)/abs(Hs(end,6)), hypot(Hs(end,2), Hs(end,3)) - R);
     end
 end
 
