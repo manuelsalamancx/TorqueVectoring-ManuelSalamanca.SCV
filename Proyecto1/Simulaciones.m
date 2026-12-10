@@ -152,6 +152,40 @@ title(ax2, 'Perfil de velocidad (planificación) y vuelta de Autocross');
 % vueltasAnim = cuántas vueltas se ven;  "cada" = fotogramas que se saltan (más alto = más rápido)
 animarE3(centro, cono_izq, cono_der, E3, nombres, colores, coche, 2, 2);
 
+%% 5c · E3 · Carrera entre distintos Kr (vectorización de par)
+% Mismo coche y mismo plan en el circuito del E3; solo cambia la ganancia Kr del TV.
+% Kr = 0 es el coche sin vectorización (el 4 ruedas).
+Krs       = [0 5000 7500 10000 15000 20000 30000 40000 50000];
+vueltasKr = 2;
+nK = numel(Krs);
+colKr = cell(1, nK);  colKr{1} = [0.55 0.58 0.65];              % sin TV en gris
+deg = [linspace(0.15,1.00,nK-1)' linspace(0.70,0.42,nK-1)' linspace(0.90,0.21,nK-1)'];
+for j = 2:nK, colKr{j} = deg(j-1,:); end                         % de cian (Kr bajo) a naranja (Kr alto)
+EKr = cell(1, nK);  nomKr = cell(1, nK);  tKr = zeros(1, nK);
+for j = 1:nK
+    pj = p;  pj.Kr = Krs(j);
+    EKr{j} = simularE3(pj, ctrl, centro, ancho, vueltasKr, dt3, coche.modeloTV, coche);
+    nomKr{j} = sprintf('Kr = %d', Krs(j));
+    tV = EKr{j}.tVuelta(1:vueltasKr);  tKr(j) = sum(tV(~isnan(tV)));
+    fprintf('   %-10s  %d vueltas en %6.2f s · salidas %d · error máx %.2f m\n', ...
+        nomKr{j}, vueltasKr, tKr(j), EKr{j}.salidas, EKr{j}.errMax);
+end
+nomKr{1} = 'Sin TV (Kr = 0)';
+
+% --- Tiempo de la carrera frente a Kr ---
+fig = figure('Name','E3 · Tiempo frente a Kr', 'Color','w', 'Position',[80 80 760 420]);
+try, theme(fig,'light'); catch, end
+conTV = Krs > 0;  [tMin, iMin] = min(tKr);
+semilogx(Krs(conTV), tKr(conTV), 'o-', 'Color', [1.00 0.42 0.21], 'LineWidth', 1.8, 'MarkerFaceColor', [1.00 0.42 0.21]);
+hold on;  grid on;
+plot(Krs(iMin), tMin, 'p', 'MarkerSize', 16, 'MarkerFaceColor', [0.10 0.55 0.30], 'MarkerEdgeColor', 'k');
+xlabel('K_r [N·m/(rad/s)]');  ylabel(sprintf('tiempo de %d vueltas [s]', vueltasKr));
+title(sprintf('Mejor: K_r = %d (%.2f s) · sin TV: %.2f s y %d salidas', Krs(iMin), tMin, tKr(1), EKr{1}.salidas));
+
+% --- Animación: marcador con el Mz de cada coche y el instante exacto en que cruza la meta ---
+% Último argumento: nombre de un .gif para guardarla (por ejemplo 'carrera_kr.gif'); '' = no se guarda.
+animarKr(centro, cono_izq, cono_der, EKr, nomKr, colKr, Krs, coche, vueltasKr, 4, '');
+
 %% 6 · E4a · ACC, seguimiento del líder (P3)
 esc.lead_X0 = 30;   % posición inicial del líder [m]
 esc.Tmax    = 22;   % duración [s]
@@ -611,6 +645,97 @@ end
 function t = sumaVueltas(tV, n)
 % Tiempo hasta acabar la vuelta n (o hasta donde haya llegado el coche)
     tV = tV(1:min(n, numel(tV)));  t = sum(tV(~isnan(tV)));
+end
+
+function animarKr(centro, cono_izq, cono_der, EKr, nombres, colores, Krs, coche, nVueltas, cada, gifName)
+% ANIMARKR  Carrera en el circuito entre el mismo coche con distintos Kr.
+%   ORIGEN: propio
+%   Izquierda: el circuito con los coches como flechas. Derecha: el marcador de
+%   cada coche (tiempo, vuelta, salidas y el momento Mz que pide su TV).
+%   Cuando un coche termina, se queda parado y aparece el instante exacto en
+%   que cruza la meta. Al final, la clasificación.
+%     Krs      = Kr de cada coche (para calcular su Mz)
+%     nVueltas = vueltas de la carrera;  cada = fotogramas que se saltan (más = más rápido)
+%     gifName  = nombre de un .gif para guardar la animación ('' = no se guarda; MATLAB R2022a o más nuevo)
+    p = coche.p;  nC = numel(EKr);
+    tinta = [0.13 0.15 0.19];  gris = [0.45 0.48 0.53];  verde = [0.10 0.55 0.30];  rojo = [0.86 0.12 0.15];
+    fig = figure('Name','E3 · Carrera entre distintos Kr', 'Color','w', 'Position',[40 40 1360 700]);
+    try, theme(fig,'light'); catch, end
+
+    % ----- Instante exacto en que cada coche cruza la meta -----
+    tMeta = zeros(1,nC);  kMeta = zeros(1,nC);
+    for c = 1:nC
+        h = EKr{c};
+        tV = h.tVuelta(1:min(nVueltas, numel(h.tVuelta)));  tMeta(c) = sum(tV(~isnan(tV)));
+        kMeta(c) = find(h.t <= tMeta(c), 1, 'last');
+    end
+    [~, orden] = sort(tMeta);
+
+    % ----- Circuito -----
+    axP = axes('Parent', fig, 'Position', [0.03 0.07 0.58 0.86]);
+    dibujarCircuito(axP, centro, cono_izq, cono_der);
+    forma = [2.4 0; -1.5 1.1; -0.8 0; -1.5 -1.1];              % flecha del coche (exagerada) [m]
+    for c = 1:nC
+        hT(c) = plot(axP, NaN, NaN, '-', 'Color', colores{c}, 'LineWidth', 2);
+        hC(c) = patch(axP, 'XData', NaN, 'YData', NaN, 'FaceColor', colores{c}, 'EdgeColor', tinta, 'LineWidth', 1);
+    end
+    legend(axP, hC, nombres, 'Location','southoutside', 'Orientation','horizontal', 'Box','off', 'FontSize', 10);
+    hTit = title(axP, '', 'FontSize', 13, 'Color', tinta);
+
+    % ----- Marcador -----
+    axD = axes('Parent', fig, 'Position', [0.65 0.10 0.33 0.80]);  axis(axD, 'off');  hold(axD, 'on');
+    xlim(axD, [0 1]);  ylim(axD, [0 1]);
+    text(axD, 0, 1.02, sprintf('Carrera de %d vueltas · solo cambia K_r', nVueltas), 'FontWeight','bold', 'FontSize', 13, 'Color', tinta);
+    for c = 1:nC
+        y0 = 0.93 - (c-0.5)*0.80/nC;
+        rectangle('Parent', axD, 'Position', [0 y0-0.04 0.03 0.08], 'FaceColor', colores{c}, 'EdgeColor', 'none');
+        text(axD, 0.05, y0+0.045, nombres{c}, 'FontWeight','bold', 'FontSize', 12, 'Color', tinta);
+        hD(c) = text(axD, 0.05, y0-0.025, '', 'FontSize', 10, 'Color', gris, 'FontName', 'Courier');
+        hM(c) = text(axD, 0.62, y0+0.045, '', 'FontWeight','bold', 'FontSize', 12, 'Color', verde);
+    end
+    hRes = text(axD, 0, 0.02, '', 'FontSize', 12, 'FontWeight','bold', 'Color', tinta);
+
+    % ----- Bucle -----
+    nMax = max(kMeta);
+    pasos = unique([1:cada:nMax, kMeta, nMax]);                % se pasa justo por el instante de cada meta
+    for k = pasos
+        for c = 1:nC
+            h = EKr{c};  kk = min(k, kMeta(c));                 % el que ya ha llegado se queda en la meta
+            ini = max(1, kk - 80);                              % estela de 4 s
+            set(hT(c), 'XData', h.X(ini:kk), 'YData', h.Y(ini:kk));
+            R = [cos(h.psi(kk)) -sin(h.psi(kk)); sin(h.psi(kk)) cos(h.psi(kk))];
+            q = (R*forma')';
+            fuera = abs(h.ect(kk)) > 1.5;
+            if fuera, borde = rojo; else, borde = tinta; end
+            set(hC(c), 'XData', h.X(kk) + q(:,1), 'YData', h.Y(kk) + q(:,2), 'EdgeColor', borde, 'LineWidth', 1 + 2*fuera);
+            % momento que pide el TV de este coche, con su Kr
+            pc = p;  pc.Kr = Krs(c);
+            zk = [h.X(kk); h.Y(kk); h.psi(kk); h.vx(kk); 0; h.r(kk)];
+            Mz = coche.controlTV(zk, [0; h.delta(kk)], pc);
+            set(hD(c), 'String', sprintf('t %6.2f s · %5.1f km/h · vuelta %d · salidas %d\nMz %+5.0f N·m', ...
+                h.t(kk), h.vx(kk)*3.6, min(h.vuelta(kk), nVueltas), h.nSal(kk), Mz));
+            if k >= kMeta(c)
+                set(hM(c), 'String', sprintf('META %.2f s  (%dº)', tMeta(c), find(orden == c)));
+            end
+        end
+        set(hTit, 'String', sprintf('t = %5.2f s', EKr{orden(end)}.t(min(k, kMeta(orden(end))))));
+        if k == nMax
+            set(hTit, 'String', sprintf('t = %5.2f s', tMeta(orden(end))));
+            set(hRes, 'String', sprintf('Gana %s en %.2f s · %.2f s antes que el último', ...
+                nombres{orden(1)}, tMeta(orden(1)), tMeta(orden(end)) - tMeta(orden(1))));
+        end
+        drawnow;
+        if ~isempty(gifName)
+            try, exportgraphics(fig, gifName, 'Append', k > 1); catch, end
+        end
+    end
+
+    % ----- Clasificación en la ventana de comandos -----
+    fprintf('\n   Clasificación (%d vueltas)\n', nVueltas);
+    for i = 1:nC
+        c = orden(i);
+        fprintf('   %dº  %-16s %7.2f s   (+%.2f s)   salidas %d\n', i, nombres{c}, tMeta(c), tMeta(c) - tMeta(orden(1)), EKr{c}.salidas);
+    end
 end
 
 function hist = simularE4(z0, p, esc, dt, modelo, coche)

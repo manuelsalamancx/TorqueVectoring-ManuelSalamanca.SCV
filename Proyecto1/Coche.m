@@ -76,7 +76,7 @@ function coche = Coche()
     p.Fx_regen_max = p.Fx_brake_max/2;   % frenada máxima de cada rueda [N]
 
     % --- Controlador de vectorización (TV) ---
-    p.Kr     = 50000;  % ganancia proporcional [N·m/(rad/s)]
+    p.Kr     = 5000;   % ganancia proporcional [N·m/(rad/s)] (barrido de Kr en el circuito: 5000 es el más rápido)
     p.Mz_max = 600;    % momento máximo que se puede pedir [N·m]
     p.tau_tv = 0.05;   % filtro del TV: constante de tiempo [s] (suaviza el ruido de los sensores)
 
@@ -156,11 +156,11 @@ function z_next = pasoDinamico4R(z, u, p, dt)
     Rg = p.m*p.g*sin(p.theta);                   % pendiente
 
     % ===== 4) Peso de cada rueda (Fz) =====
-    % 4a) Coche parado: el peso se reparte según la posición del CG.
+    % 4a) Coche parado: el peso se reparte según la posición del CG
     Fz_estatica = ((p.m*p.g)/(2*L))*[p.lt; p.lt; p.ld; p.ld];
 
     % 4b) Aceleraciones ESTIMADAS: las reales salen al final con las fuerzas de las ruedas,
-    %     que aún no conocemos, así que las aproximamos con lo que ya sabemos.
+    %     que aún no conocemos, así que las aproximamos con lo que ya sabemos
     Fx_lim = ((p.mu_d + p.mu_t)/2)*p.m*p.g;      % lo máximo que el agarre deja acelerar o frenar [N]
     ax_est = (max(min(Fx, Fx_lim), -Fx_lim) - Ra - sign(vx)*Rr - Rg)/p.m;  % lo que pide el motor, recortado al agarre
     ay_est = vx*r;                               % centrípeta (curva estable)
@@ -276,8 +276,8 @@ function [Mz, mem] = filtroTV(Mz_pedido, mem, p, dt)
 % FILTROTV  Filtro paso bajo de primer orden para el momento del TV.
 %   ORIGEN: propio
 
-%       Kr del apartado anterior es muy grande y amplifica el ruido de los
-%       sensores, por lo tanto se diseña un filtro paso bajo que solo deja
+%       Con sensores reales, Kr multiplica el ruido del giróscopo, por lo
+%       tanto se diseña un filtro paso bajo que solo deja
 %       pasar los cambios LENTOS (las curvas) y quita los RÁPIDOS (el ruido),
 %       guardando en mem.Mz el valor anterior.
 %       
@@ -378,19 +378,21 @@ function plan = perfilVelocidad(path, ctrl, p)
     % 1) Lo que deja cada curva
     mu = min(p.mu_d, p.mu_t);                                 % manda el eje con menos agarre
     aT = ctrl.k_agres*mu*p.g;                                 % aceleración total que da el agarre
-    v  = min(sqrt(aT*plan.R), ctrl.v_cru);
+    v  = min(sqrt(aT*plan.R), ctrl.v_cru);                    % en curva casi toda la aceleración es centripeta, así que así sacamos la v
     a_motor = p.Fx_drive_max/p.m;                             % lo máximo que empujan los motores
 
-    % 2) Dos pasadas (el circuito es cerrado: lo que pasa al final afecta al principio)
+    % 2) Dos pasadas (el circuito es cerrado: lo que pasa al final afecta
+    % al principio), se recorre la pista entera y piensa a que velocidad
+    % puedo ir y que me de tiempo a frenar
     for vuelta = 1:2
         for i = N:-1:1                                        % hacia atrás: frenar a tiempo
             j  = mod(i, N) + 1;
-            ax = sqrt(max(aT^2 - (v(j)^2/plan.R(i))^2, 0));
-            v(i) = min(v(i), sqrt(v(j)^2 + 2*ax*plan.ds(i)));
+            ax = sqrt(max(aT^2 - (v(j)^2/plan.R(i))^2, 0)); %cuanta aceleración nos queda despues de girar (circulo de fricción)
+            v(i) = min(v(i), sqrt(v(j)^2 + 2*ax*plan.ds(i))); %mru basico
         end
         for i = 1:N                                           % hacia delante: acelerar lo que se pueda
             j  = mod(i, N) + 1;
-            ax = min(sqrt(max(aT^2 - (v(i)^2/plan.R(i))^2, 0)), a_motor);
+            ax = min(sqrt(max(aT^2 - (v(i)^2/plan.R(i))^2, 0)), a_motor); %lo mismo que antes
             v(j) = min(v(j), sqrt(v(i)^2 + 2*ax*plan.ds(i)));
         end
     end
