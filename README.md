@@ -79,6 +79,15 @@ El trazado del Nürburgring (`Nuerburgring.csv`) es de la base de datos de circu
 | 6 | **E4a · ACC**: seguimiento de un líder | P3 |
 | 7 | **E4b · Parada de emergencia** con sensores reales (GPS + IMU + EKF) y TTC | P5 |
 
+### Resultados
+
+| Prueba | Bici (P2) | 4 ruedas | 4 ruedas + TV |
+|---|---|---|---|
+| E1 · Aceleración | 3,970 s | 3,970 s | 3,970 s |
+| E2 · Skidpad | 5,110 s | 5,164 s | 5,132 s |
+| E3 · Vuelta (2.ª–10.ª) | 25,22 s · 0 salidas | ~27,2 s · 11 salidas | 25,65 s · 0 salidas |
+| Nürburgring GP | — | 226,73 s · 5 salidas | 184,97 s · 0 salidas |
+
 ---
 
 ## Revisión de la literatura
