@@ -85,7 +85,8 @@ El trazado del Nürburgring (`Nuerburgring.csv`) es de la base de datos de circu
 |---|---|---|---|
 | E1 · Aceleración | 3,970 s | 3,970 s | 3,970 s |
 | E2 · Skidpad | 5,110 s | 5,164 s | 5,132 s |
-| E3 · Vuelta (2.ª–10.ª) | 25,22 s · 0 salidas | ~27,2 s · 11 salidas | 25,65 s · 0 salidas |
+| E3 · Autocross | 26,14 s | 29,63 s | 26,55 s |
+| E3 · Trackdrive (10 vueltas) | 253,11 s · 0 salidas | 294,42 s · 11 salidas | 257,42 s · 0 salidas |
 | Nürburgring GP | — | 226,73 s · 5 salidas | 184,97 s · 0 salidas |
 
 ---
